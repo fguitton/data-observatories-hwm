@@ -10,6 +10,7 @@ export * from './requests';
 export * from './frames';
 export * from './setup';
 export * from './enrolment';
+export * from './configuration';
 
 /** Route table: method, path, request and response schema names. The controller and the generated client both read it. */
 export const routes = {
@@ -39,6 +40,13 @@ export const routes = {
   refuseEnrolment:  { method: 'POST',   path: '/enrolments/{fingerprint}/refuse',  res: 'Enrolment' },
   forgetEnrolment:  { method: 'DELETE', path: '/enrolments/{fingerprint}', res: '204' },
   machines:         { method: 'GET',    path: '/machines',              res: '{ items: EnrolledMachine[] }' },
+  configuration:    { method: 'GET',    path: '/configuration',         res: 'Configuration' },
+  importConfiguration: { method: 'PUT', path: '/configuration',         req: 'ConfigurationImport', res: 'Configuration' },
+  putConfigObject:  { method: 'PUT',    path: '/configuration/{kind}/{id}', req: 'ConfigurationPut', res: 'Configuration' },
+  putConfigSingle:  { method: 'PUT',    path: '/configuration/{kind}',  req: 'ConfigurationPut (kind images or models)', res: 'Configuration' },
+  deleteConfigObject: { method: 'DELETE', path: '/configuration/{kind}/{id}?version=', res: 'Configuration' },
+  configurationHistory: { method: 'GET', path: '/configuration/history', res: '{ items: ConfigurationChange[] }' },
+  restoreConfiguration: { method: 'POST', path: '/configuration/history/{version}/restore', req: '{ version }', res: 'Configuration' },
   unenrolMachine:   { method: 'DELETE', path: '/machines/{id}',         res: '204' },
   watchFrames:      { method: 'POST',   path: '/frames/watches',        req: 'FrameWatchRequest', res: 'FrameWatch' },
   renewFrameWatch:  { method: 'PUT',    path: '/frames/watches/{id}',   req: 'FrameWatchRenew', res: 'FrameWatch' },

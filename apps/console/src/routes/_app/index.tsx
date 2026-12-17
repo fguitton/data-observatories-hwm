@@ -39,7 +39,7 @@ function SitesPage() {
           }}
         />
       ) : sites.data?.length === 0 ? (
-        <Empty>No sites are configured. Sites come from the desired-state repository.</Empty>
+        <Empty>No sites are configured. An administrator adds them under Configuration.</Empty>
       ) : (
         sites.data?.map((site) => {
           const siteRooms = (rooms.data ?? []).filter((r) => r.site === site.id);

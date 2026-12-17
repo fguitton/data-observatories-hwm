@@ -3,7 +3,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
-  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, EnrolmentApprove, WallSetupDraft, WallSetupFlash, WallSetupStart, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
+  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, ConfigurationImport, ConfigurationPut, EnrolmentApprove, WallSetupDraft, WallSetupFlash, WallSetupStart, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
 } from '@ove/facility-api';
 import { RateLimiter } from '@ove/spec-schema';
 import { matches } from '@ove/store';
@@ -276,6 +276,34 @@ export function createApi(hwm: Hwm) {
     r.on('DELETE', '/walls/{id}/setup', async ({ id }) => {
       await setupCall(() => hwm.setups.cancel(need(), id));
       return new Response(null, { status: 204 });
+    });
+
+    // configuration: sites, rooms, walls, nodes, policies, rings and models, in MongoDB (configuration.ts)
+    type KindId = { kind: string; id: string };
+    r.on('GET', '/configuration', async () => json(await setupCall(() => hwm.config.get(need()))));
+    r.on('PUT', '/configuration', async () => {
+      const body = parseOrThrow(ConfigurationImport, await readJson(req));
+      return json(await setupCall(() => hwm.config.import(need(), body.configuration, body.version)));
+    });
+    r.on('GET', '/configuration/history', async () => json({ items: await setupCall(() => hwm.config.history(need())) }));
+    r.on('POST', '/configuration/history/{id}/restore', async ({ id }) => {
+      const body = parseOrThrow(z.object({ version: z.int() }), await readJson(req));
+      return json(await setupCall(() => hwm.config.restore(need(), Number(id), body.version)));
+    });
+    r.on('PUT', '/configuration/{kind}', async (p) => {
+      const body = parseOrThrow(ConfigurationPut, await readJson(req));
+      return json(await setupCall(() => hwm.config.put(need(), (p as unknown as KindId).kind, null, body.object, body.version)));
+    });
+    r.on('PUT', '/configuration/{kind}/{id}', async (p) => {
+      const { kind, id } = p as unknown as KindId;
+      const body = parseOrThrow(ConfigurationPut, await readJson(req));
+      return json(await setupCall(() => hwm.config.put(need(), kind, id, body.object, body.version)));
+    });
+    r.on('DELETE', '/configuration/{kind}/{id}', async (p) => {
+      const { kind, id } = p as unknown as KindId;
+      const version = Number(url.searchParams.get('version'));
+      if (!Number.isInteger(version)) throw new ApiError('invalid', 'give the version you read: ?version=');
+      return json(await setupCall(() => hwm.config.delete(need(), kind, id, version)));
     });
 
     // enrolment: machines with a key no node is enrolled with, waiting for an administrator (enrolment.ts)

@@ -27,7 +27,6 @@ site.hwm.startBackground();
 console.log(`[sim] controller ${site.base} (API ${site.base}/api/v1). Sign in as ${site.admin}; the dev code is shown on the sign-in page${env.SIM_SMTP_URL ? ' and mailed through ' + env.SIM_SMTP_URL : ''}.`);
 console.log(`[sim] store: ${env.SIM_STORE ?? 'memory (lost on restart)'}`);
 console.log(`[sim] nodes: ${chromePath ? `Chrome windows (${chromePath}), wall page at http://127.0.0.1:${site.content!.port}/wall/` : 'virtual platform, no browser windows'}`);
-console.log(`[sim] desired state in ${site.desiredDir}`);
 console.log(`[sim] run the console with: HWM_API=${site.base} bun --cwd=apps/console run dev`);
 
 // close the Chrome windows with the sim

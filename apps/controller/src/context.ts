@@ -43,7 +43,7 @@ export type Ctx = {
   bus: Bus;
   clock: () => Date;
   keys: { privateKey: KeyObject; publicKey: KeyObject };
-  /** Secrets the controller holds for bridges (PJLink passwords, legacy keys), by `secret_ref`. Never in Git. */
+  /** Secrets the controller holds for bridges (PJLink passwords, legacy keys), by `secret_ref`. Never in the configuration. */
   secrets: Map<string, string>;
   topo: Topology | null;
   desired: DesiredState | null;

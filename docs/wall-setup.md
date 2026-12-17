@@ -18,7 +18,7 @@ Each change goes to the controller with the version the console last saw; if ano
 | `wall_setups` | A setup in progress: the draft (`"c:r"` → output), the machines with their codes and colours, the flash, the version, who started it. |
 | `wall_mappings` | The saved positions of a wall, who saved them and when. |
 
-A saved mapping replaces the wall's positions from the desired state when the topology is built (`effectiveState` in `apps/controller/src/wall-setup.ts`), and saving builds the topology again (a new generation). Outputs that no longer exist, that another wall's mapping claims, or that fall outside the grid are dropped from the mapping.
+A saved mapping replaces the wall's positions from the configuration when the topology is built (`effectiveState` in `apps/controller/src/wall-setup.ts`), and saving builds the topology again (a new generation). Outputs that no longer exist, that another wall's mapping claims, or that fall outside the grid are dropped from the mapping.
 
 ## API
 

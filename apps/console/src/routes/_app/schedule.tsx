@@ -45,7 +45,7 @@ function SchedulePage() {
   return (
     <>
       <h2>Schedule and holds</h2>
-      <p className="sub">The schedule is authored in the desired-state repository. Holds are the only change made at run time.</p>
+      <p className="sub">The weekly schedule is part of each room in the configuration. Holds change it for a while without editing it.</p>
 
       <h3>Next transitions</h3>
       {rooms.isPending || schedule.isPending ? (

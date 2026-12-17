@@ -5,7 +5,7 @@ import { exportPrivatePem, exportPublicPem, fingerprint, generateKeys, importPri
 import { openStore } from '@ove/store';
 import { serve } from './api/server';
 import { bootstrapAdmin, createController, SmtpMailer } from './app';
-import { directorySource, gitSource, type FileSource } from './desired/loader';
+import { readConfigFrom } from './desired/validate';
 
 const env = process.env;
 const dev = env.HWM_DEV === '1';
@@ -42,26 +42,19 @@ const hwm = createController({
   }
 });
 
-async function source(): Promise<FileSource> {
-  if (env.HWM_DESIRED_GIT) return gitSource(env.HWM_DESIRED_GIT, env.HWM_DESIRED_REF ?? 'refs/heads/main', env.HWM_REQUIRE_SIGNED !== '0');
-  return directorySource(env.HWM_DESIRED_STATE ?? 'docs/spec/examples/desired-state');
-}
-
-let lastRevision = '';
-async function reload() {
+// The configuration is in MongoDB. A seed (a YAML or JSON file, or a folder of objects) is imported only when MongoDB
+// holds none yet, at installation; after that it is changed in the console or through the API.
+const seedPath = env.HWM_CONFIG_SEED ?? null;
+if (seedPath) {
   try {
-    const src = await source();
-    if (src.revision === lastRevision && src.revision !== 'working-tree') return;
-    const res = await hwm.loadDesired(src);
-    if (res.ok) lastRevision = src.revision;
-    else console.error(`[controller] desired state ${src.revision} rejected:\n` + res.issues.map((i) => `  ${i.file} ${i.path}: ${i.message}`).join('\n'));
+    const r = await hwm.config.seed(readConfigFrom(seedPath), `seed:${seedPath}`);
+    if (r.seeded) console.log(`[controller] imported the configuration from ${seedPath} as version 1`);
   } catch (e) {
-    console.error('[controller] cannot read desired state:', (e as Error).message);
+    console.error(`[controller] the seed ${seedPath} was not imported: ${(e as Error).message}`);
   }
 }
-
-await reload();
-setInterval(reload, Number(env.HWM_DESIRED_POLL_S ?? 60) * 1000);
+const { version } = await hwm.config.load();
+console.log(version ? `[controller] configuration version ${version}` : '[controller] no configuration yet: import one in the console (Configuration) or with PUT /api/v1/configuration');
 if (env.HWM_BOOTSTRAP_ADMIN) {
   const id = await bootstrapAdmin(hwm, env.HWM_BOOTSTRAP_ADMIN);
   if (id) console.log(`[controller] created Administrator ${id} <${env.HWM_BOOTSTRAP_ADMIN}>`);

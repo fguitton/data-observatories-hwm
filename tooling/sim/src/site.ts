@@ -1,11 +1,10 @@
-// A simulated site: desired state with real keys, and every component running in one process.
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+// A simulated site: its configuration in the store, real keys, and every component running in one process.
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stringify } from 'yaml';
 import type { KeyObject } from 'node:crypto';
 import { Bridge } from '@ove/bridge';
-import { bootstrapAdmin, createController, directorySource, OutboxMailer, serve, SmtpMailer, type Config, type Hwm } from '@ove/controller';
+import { bootstrapAdmin, createController, OutboxMailer, serve, SmtpMailer, type Config, type Hwm } from '@ove/controller';
 import { sim as driverSim } from '@ove/drivers';
 import { createIngest } from '@ove/ingest';
 import { startLegacyClientSim, type LegacyClientSim } from '@ove/legacy-client-sim';
@@ -49,10 +48,13 @@ export type SiteOptions = {
 /** `platform` is the virtual platform; in Chrome mode `desktop` drives real windows and the supervisor uses it. */
 export type SimNode = { id: string; keys: KeyPair; platform: SimPlatform; desktop: DesktopPlatform | null; supervisor: Supervisor; stateDir: string; up: boolean };
 
-export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number; stacked?: boolean; spareCols?: number }) {
+/** The sim's configuration: one site, room and wall, its nodes and panels. Seeded into MongoDB at start. */
+export function simConfiguration(o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number; stacked?: boolean; spareCols?: number }) {
+  const config = { sites: [] as unknown[], rooms: [] as unknown[], walls: [] as unknown[], nodes: [] as unknown[], policies: [] as unknown[], images: {} as unknown, models: {} as unknown };
   const w = (p: string, v: unknown) => {
-    mkdirSync(join(dir, p, '..'), { recursive: true });
-    writeFileSync(join(dir, p), stringify(v));
+    const [list] = p.split('/') as [keyof typeof config];
+    if (list === 'images' || list === 'models') config[list] = v;
+    else (config[list] as unknown[]).push(v);
   };
   const outputs = [...o.nodes.flatMap((n) => n.connectors.map((c) => `${n.id}/${c}`)), ...o.legacy.flatMap((l) => Array.from({ length: l.displays }, (_, i) => `${l.id}/DP-${i + 1}`))];
   // stacked: one column per machine with its screens one above the other, as in the observatory
@@ -61,8 +63,8 @@ export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerp
   o.nodes.forEach((n, i) => n.connectors.forEach((c, j) => (stackedPositions[`${i + 1}:${j + 1}`] = `${n.id}/${c}`)));
   o.legacy.forEach((l, k) => (stackedPositions[`${o.nodes.length + k + 1}:1`] = `${l.id}/DP-1`));
   const cols = outputs.length;
-  w('sites/sim-site.yaml', { id: 'sim-site', name: 'Simulated site', bridges: [{ id: 'sim-bridge', fingerprint: o.bridgeFp, segments: ['sim-lan'] }], stale_after_s: 60 });
-  w('rooms/sim-room.yaml', {
+  w('sites', { id: 'sim-site', name: 'Simulated site', bridges: [{ id: 'sim-bridge', fingerprint: o.bridgeFp, segments: ['sim-lan'] }], stale_after_s: 60 });
+  w('rooms', {
     id: 'sim-room',
     site: 'sim-site',
     name: 'Simulated room',
@@ -76,7 +78,7 @@ export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerp
       { id: 'projector-1', model: 'generic-pjlink', protocol: 'pjlink', host: '127.0.0.1', port: o.pjPort, secret_ref: 'pjlink/projector-1' }
     ]
   });
-  w('walls/sim-wall.yaml', {
+  w('walls', {
     id: 'sim-wall',
     room: 'sim-room',
     name: 'Simulated wall',
@@ -86,15 +88,16 @@ export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerp
     policy: 'wall-default',
     positions: o.stacked ? stackedPositions : Object.fromEntries(outputs.map((out, i) => (o.wallCols ? [`${(i % o.wallCols) + 1}:${Math.floor(i / o.wallCols) + 1}`, out] : [`${i + 1}:1`, out])))
   });
-  for (const n of o.nodes) w(`nodes/${n.id}.yaml`, { id: n.id, site: 'sim-site', serial: `SN-${n.id}`, mac: macFor(n.id), segment: 'sim-lan', fingerprint: n.fingerprint, model: 'render-node-2024', outputs: n.connectors.map((c) => ({ connector: c, mode: '1920x1080@60' })), image_ring: 'ring-2' });
+  for (const n of o.nodes) w('nodes', { id: n.id, site: 'sim-site', serial: `SN-${n.id}`, mac: macFor(n.id), segment: 'sim-lan', fingerprint: n.fingerprint, model: 'render-node-2024', outputs: n.connectors.map((c) => ({ connector: c, mode: '1920x1080@60' })), image_ring: 'ring-2' });
   for (const l of o.legacy)
-    w(`nodes/${l.id}.yaml`, { id: l.id, site: 'sim-site', management: 'legacy', serial: `SN-${l.id}`, mac: macFor(l.id), ip: '127.0.0.1', segment: 'sim-lan', model: 'render-node-2024', outputs: Array.from({ length: l.displays }, (_, i) => ({ connector: `DP-${i + 1}`, mode: '1920x1080@60' })), image_ring: 'ring-2', legacy: { port: l.port, secret_ref: `legacy/${l.id}`, displays: Object.fromEntries(Array.from({ length: l.displays }, (_, i) => [String(i), `DP-${i + 1}`])) } });
-  w('policies/wall-default.yaml', { id: 'wall-default', url_allowlist: [o.contentOrigin ?? 'https://vizzy.example'] });
-  w('images.yaml', { rings: { 'ring-2': { version: '2026.12.1' } }, rollback_after_s: 600 });
-  w('models.yaml', {
+    w('nodes', { id: l.id, site: 'sim-site', management: 'legacy', serial: `SN-${l.id}`, mac: macFor(l.id), ip: '127.0.0.1', segment: 'sim-lan', model: 'render-node-2024', outputs: Array.from({ length: l.displays }, (_, i) => ({ connector: `DP-${i + 1}`, mode: '1920x1080@60' })), image_ring: 'ring-2', legacy: { port: l.port, secret_ref: `legacy/${l.id}`, displays: Object.fromEntries(Array.from({ length: l.displays }, (_, i) => [String(i), `DP-${i + 1}`])) } });
+  w('policies', { id: 'wall-default', url_allowlist: [o.contentOrigin ?? 'https://vizzy.example'] });
+  w('images', { rings: { 'ring-2': { version: '2026.12.1' } }, rollback_after_s: 600 });
+  w('models', {
     panels: { 'samsung-qm55c': { protocol: 'mdc', inputs: ['DisplayPort 1', 'HDMI1', 'HDMI2'], temp_warn_c: 60, temp_max_c: 70 }, 'generic-pjlink': { protocol: 'pjlink', inputs: ['HDMI1', 'HDMI2'] } },
     nodes: { 'render-node-2024': { outputs: 4, temp_warn_c: 80 } }
   });
+  return config;
 }
 
 export function macFor(id: string) {
@@ -106,7 +109,6 @@ export function macFor(id: string) {
 export async function startSite(opts: SiteOptions = {}) {
   const fast = opts.fast ?? true;
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'ove-sim-'));
-  const desiredDir = join(dir, 'desired-state');
   const store: Store = opts.storeUrl ? await MongoStore.connect(opts.storeUrl) : new MemoryStore();
   if (store instanceof MongoStore) await store.dropDatabase();
   const mailer = opts.smtpUrl ? new SmtpMailer(store, opts.smtpUrl, 'OVE-HWM sim <hwm@sim.example>') : new OutboxMailer(store, false);
@@ -126,7 +128,7 @@ export async function startSite(opts: SiteOptions = {}) {
   for (let i = 0; i < (opts.legacyNodes ?? 1); i++) legacySims.push({ id: `sim-legacy-${String(i + 1).padStart(2, '0')}`, sim: await startLegacyClientSim({ key: legacyKey, displays: [0], reboot_ms: 300, hold_ms: 3500 }) });
 
   const content = opts.chrome ? startContentServer(opts.chrome.contentPort ?? 0) : null;
-  writeDesiredState(desiredDir, {
+  const configuration = simConfiguration({
     contentOrigin: content ? `http://127.0.0.1:${content.port}` : undefined,
     stacked: !!opts.chrome || !!opts.unenrolled,
     spareCols: unenrolled,
@@ -142,8 +144,8 @@ export async function startSite(opts: SiteOptions = {}) {
   const secrets: Record<string, string> = { 'pjlink/projector-1': 'projector-secret' };
   for (const l of legacySims) secrets[`legacy/${l.id}`] = legacyKey;
   const hwm: Hwm = createController({ store, mailer, privateKey: controllerKeys.privateKey, secrets, config: { dev: true, clientCertHeader: 'x-client-cert-subject', alertIntervalMs: 3600000, rateLimitPerSecond: 1000, ...opts.config } });
-  const loaded = await hwm.loadDesired(directorySource(desiredDir, 'sim-1'));
-  if (!loaded.ok) throw new Error('sim desired state invalid: ' + JSON.stringify(loaded.issues));
+  await hwm.config.seed(configuration, 'sim');
+  await hwm.config.load();
   const adminId = (await bootstrapAdmin(hwm, 'admin@sim.example', 'Sim Admin'))!;
   const controller = serve(hwm, opts.port ?? 0, '127.0.0.1');
   const ingest = createIngest(store);
@@ -257,7 +259,7 @@ export async function startSite(opts: SiteOptions = {}) {
     if (store instanceof MongoStore) await new Promise((r) => setTimeout(r, 500));
     await store.close();
   }
-  return { dir, desiredDir, content, store, hwm, controller, base, ingest, bridge, nodes, mdc, pj, legacySims, controllerKeys, adminId, admin: 'admin@sim.example', signIn, api, stop };
+  return { dir, content, store, hwm, controller, base, ingest, bridge, nodes, mdc, pj, legacySims, controllerKeys, adminId, admin: 'admin@sim.example', signIn, api, stop };
 }
 
 export function makeSupervisor(n: { id: string; keys: KeyPair; platform: SimPlatform; desktop?: DesktopPlatform | null; stateDir: string }, url: string, controllerKey: KeyObject, ingestUrl: string | null, fast = true) {

@@ -3,7 +3,9 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RoomFile } from '@ove/spec-schema';
-import { directorySource, loadDesiredState } from '../src/desired/loader';
+import { readConfigFrom, validateBundle } from '../src/desired/validate';
+
+const load = (dir: string) => validateBundle(readConfigFrom(dir), 'test');
 import { applyHolds, authoredTransitions, parseIsoDuration, zonedToUtc } from '../src/desired/schedule';
 
 const EXAMPLE = join(import.meta.dir, '../../../docs/spec/examples/desired-state');
@@ -25,22 +27,22 @@ function exampleCopy(): string {
   return dir;
 }
 
-describe('desired-state loader', () => {
-  test("the spec's example is refused while it holds placeholder fingerprints", async () => {
-    const r = await loadDesiredState(directorySource(EXAMPLE));
+describe('configuration validation', () => {
+  test("the spec's example is refused while it holds placeholder fingerprints", () => {
+    const r = load(EXAMPLE);
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.issues.map((i) => `${i.file}#${i.path}`).sort()).toEqual([
-      'nodes/obs-node-01.yaml#fingerprint',
-      'sites/observatory-site.yaml#bridges.0.fingerprint',
-      'sites/observatory-site.yaml#bridges.1.fingerprint',
+    expect(r.issues.map((i) => `${i.object}#${i.path}`).sort()).toEqual([
+      'nodes/obs-node-01#fingerprint',
+      'sites/observatory-site#bridges.0.fingerprint',
+      'sites/observatory-site#bridges.1.fingerprint',
     ]);
   });
 
   test('the example loads once the fingerprints are real', async () => {
     const dir = exampleCopy();
     try {
-      const r = await loadDesiredState(directorySource(dir));
+      const r = load(dir);
       if (!r.ok) throw new Error(JSON.stringify(r.issues));
       expect(r.state.rooms.map((x) => x.id)).toEqual(['observatory-room']);
       expect(r.state.nodes.map((x) => x.id)).toEqual(['obs-node-01']);
@@ -54,9 +56,9 @@ describe('desired-state loader', () => {
     try {
       const node = join(dir, 'nodes/obs-node-01.yaml');
       writeFileSync(node, readFileSync(node, 'utf8').replace(hex('c'), hex('a')));
-      const r = await loadDesiredState(directorySource(dir));
+      const r = load(dir);
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.issues.some((i) => /fingerprint also enrolled/.test(i.message))).toBe(true);
+      if (!r.ok) expect(r.issues.some((i) => /fingerprint also used by/.test(i.message))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -67,7 +69,7 @@ describe('desired-state loader', () => {
     try {
       const room = join(dir, 'rooms/observatory-room.yaml');
       writeFileSync(room, readFileSync(room, 'utf8').replace('walls: [observatory]', 'walls: [nowhere]'));
-      const r = await loadDesiredState(directorySource(dir));
+      const r = load(dir);
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.issues.some((i) => i.message.includes('nowhere'))).toBe(true);
     } finally {

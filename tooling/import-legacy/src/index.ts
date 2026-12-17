@@ -1,5 +1,5 @@
 // One-off importer (10-transition.md §6): one ove-bridge config.json -> DRAFT desired-state YAML for review.
-// Never writes to Git. Secrets (auth.password) never reach `files` or `warnings`.
+// Writes draft files only, for review before import. Secrets (auth.password) never reach `files` or `warnings`.
 import YAML from 'yaml';
 import { z } from 'zod';
 import { NodeFile, RoomFile, SiteFile, WallFile } from '@ove/spec-schema';
@@ -350,7 +350,7 @@ export function importLegacy(config: unknown, opts: ImportOptions): ImportResult
   if (panels.length > 0) {
     roomHeader.push('panels: model is TODO (a key of models.yaml); add mdc_id, input and position where missing');
     if (devices.some((d) => (d.type === 'mdc' || d.type === 'pjlink') && d.port === undefined)) roomHeader.push('panels without port use the protocol default');
-    if (secrets.length > 0) roomHeader.push('secret_ref values name secrets printed once by the importer: load them into the controller, never into Git');
+    if (secrets.length > 0) roomHeader.push('secret_ref values name secrets printed once by the importer: load them into the controller\'s secrets, never into the configuration');
   }
   if (geoWall !== undefined && panels.some((p) => p.position)) roomHeader.push(`panel positions from HARDWARE.GEOMETRY on wall ${geoWall}: CONFIRM`);
   const tagLines = devices.filter((d) => (d.tags ?? []).length > 0).map((d) => `  ${d.id}: ${(d.tags ?? []).join(', ')}`);

@@ -68,7 +68,7 @@ Wall setup then places `obs-node-07/TOP` and `obs-node-07/BOTTOM` on the wall li
 - **Use `EDID-…` names** only where content must follow a particular panel wherever it is plugged in.
 - **If a screen is missing**, the other one is called `MAIN`, so neither `TOP` nor `BOTTOM` is present. Both outputs are then reported absent, and the remaining screen never shows the wrong half of the wall. An `EDID-…` name still finds its panel in this case.
 
-**Desired-state schema:** no change. The connector field already accepts any `[A-Za-z0-9-]+` name, and these names fit. The supervisor ignores case; enrolment records them in upper case. What changes is the convention for Windows nodes: their connectors are `TOP`/`BOTTOM` (or another name above), not DRM names like `DP-1`. A node created another way, such as by the legacy importer with its `DP-<n>` placeholders, needs its outputs and wall positions renamed before it runs the supervisor. Otherwise the supervisor fails those outputs with `connector DP-1 not connected (monitors: TOP/R1C1/…, BOTTOM/R2C1/…)`.
+**Configuration schema:** no change. The connector field already accepts any `[A-Za-z0-9-]+` name, and these names fit. The supervisor ignores case; enrolment records them in upper case. What changes is the convention for Windows nodes: their connectors are `TOP`/`BOTTOM` (or another name above), not DRM names like `DP-1`. A node created another way, such as by the legacy importer with its `DP-<n>` placeholders, needs its outputs and wall positions renamed before it runs the supervisor. Otherwise the supervisor fails those outputs with `connector DP-1 not connected (monitors: TOP/R1C1/…, BOTTOM/R2C1/…)`.
 
 When the arrangement changes while the supervisor runs (a screen unplugged, or settings changed), it reports a `display` record. It also restarts any browser whose monitor moved, placing it on the new bounds. The monitors are enumerated again on every apply and every observed-state report (every 10 s).
 
@@ -106,7 +106,7 @@ next-ove's windows were full screen but not kiosk, so a mouse or keyboard could 
 The Linux node writes a managed policy file. On Windows, Chrome and Edge read policy from the registry, so the supervisor writes the same policy (URL allowlist and blocklist, DevTools, downloads, extensions, sign-in, sync) to `HKCU\Software\Policies\Google\Chrome` (or `…\Microsoft\Edge`) with `reg.exe`. Lists are subkeys of values `1`, `2`, …
 
 - That key is read-only for users by default, so GPO must grant the kiosk user write access to it (see the table above). Without it, the `policies` field is acknowledged as `failed` with the `reg.exe` error.
-- Machine policy (`HKLM`) wins over user policy. GPO may set a baseline there, but must not set the policies the supervisor manages, or the desired state has no effect.
+- Machine policy (`HKLM`) wins over user policy. GPO may set a baseline there, but must not set the policies the supervisor manages, or the configuration has no effect.
 
 ## Enrolment
 

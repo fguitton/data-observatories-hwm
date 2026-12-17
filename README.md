@@ -1,7 +1,7 @@
 # OVE-HWM
 
 Hardware management for the Data Observatory's video walls: nodes, panels, projectors and the rooms they sit in.
-It replaces the hardware side of [next-ove](https://github.com/dsi-icl/next-ove). The design is in [docs/spec](docs/spec/README.md); live frames, wall setup and enrolment, which the spec does not cover, are in [docs/live-frames.md](docs/live-frames.md), [docs/wall-setup.md](docs/wall-setup.md) and [docs/enrolment.md](docs/enrolment.md).
+It replaces the hardware side of [next-ove](https://github.com/dsi-icl/next-ove). The design is in [docs/spec](docs/spec/README.md); live frames, wall setup, enrolment and the configuration store, which the spec does not cover, are in [docs/live-frames.md](docs/live-frames.md), [docs/wall-setup.md](docs/wall-setup.md), [docs/enrolment.md](docs/enrolment.md) and [docs/configuration.md](docs/configuration.md).
 
 This repository holds the software foundation. Everything runs and is tested without hardware, against simulated panels, nodes and legacy clients.
 
@@ -10,17 +10,17 @@ This repository holds the software foundation. Everything runs and is tested wit
 | Path | What it is |
 | --- | --- |
 | `packages/facility-api` | The Facility API contract (Zod), with a JSON Schema export |
-| `packages/spec-schema` | Desired-state files, signed node and bridge specs, the device protocol, signing, redaction, the shared device client |
+| `packages/spec-schema` | Configuration schemas, signed node and bridge specs, the device protocol, signing, redaction, the shared device client |
 | `packages/store` | One store interface over MongoDB and memory |
 | `packages/drivers` | Panel drivers (Samsung MDC, PJLink, Wake-on-LAN) and their simulators |
-| `apps/controller` | Loads desired state from Git, derives and signs specs, runs operations, access, auth, alerts, the API and device sessions |
+| `apps/controller` | Keeps the configuration in MongoDB, derives and signs specs, runs operations, access, auth, alerts, the API and device sessions |
 | `apps/ingest` | Receives signed telemetry batches and stamps them with wall positions |
 | `apps/supervisor` | Runs on each node: applies its spec, drives the browsers, sends telemetry and live frames |
 | `apps/bridge` | Runs on site: panels, the room schedule, node admission, a mux for node sessions |
 | `apps/legacy-adapter` | Hosted by the bridge, manages `management: legacy` nodes through the old client's routes |
 | `apps/console` | The web console (TanStack Start) |
 | `tooling/sim` | A whole simulated site in one process, used by the end-to-end tests |
-| `tooling/import-legacy` | Converts next-ove configuration into desired-state files |
+| `tooling/import-legacy` | Converts next-ove configuration into draft configuration files, to review and import |
 | `tooling/legacy-client-sim` | A stand-in for the old node client |
 
 ## Running it
@@ -72,13 +72,13 @@ Closing the sim (Ctrl-C) closes the windows. The Linux platform (`platform/linux
 
 ### The controller on its own
 
-In dev mode it loads the spec's example desired state. That example contains placeholder fingerprints, so it is refused until you replace them.
+The configuration is kept in MongoDB. A new installation starts with none: import one under Configuration in the console, or set `HWM_CONFIG_SEED` to a YAML or JSON file (or a folder of objects) to import it at the first start. The seed is used only while MongoDB holds no configuration.
 
 ```bash
 HWM_DEV=1 bun apps/controller/src/main.ts
 ```
 
-Main settings: `HWM_STORE` (`mongodb://…`, with the database in the path, or `memory:`), `HWM_SIGNING_KEY` (Ed25519 PEM), `HWM_DESIRED_GIT` with `HWM_DESIRED_REF` (signed commits required unless `HWM_REQUIRE_SIGNED=0`), `HWM_DESIRED_STATE` (a directory instead of Git), `HWM_SECRETS` (JSON of `secret_ref` values), `HWM_SMTP_URL` and `HWM_MAIL_FROM`, `HWM_FRAME_STALE_AFTER_MS`, `HWM_FRAME_WATCH_MAX`, `HWM_CLIENT_CERT_HEADER`, `HWM_PUBLIC_URL`, `HWM_CONSOLE_URL`, `HWM_BOOTSTRAP_ADMIN`.
+Main settings: `HWM_STORE` (`mongodb://…`, with the database in the path, or `memory:`), `HWM_SIGNING_KEY` (Ed25519 PEM), `HWM_CONFIG_SEED` (the first configuration), `HWM_SECRETS` (JSON of `secret_ref` values), `HWM_SMTP_URL` and `HWM_MAIL_FROM`, `HWM_FRAME_STALE_AFTER_MS`, `HWM_FRAME_WATCH_MAX`, `HWM_CLIENT_CERT_HEADER`, `HWM_PUBLIC_URL`, `HWM_CONSOLE_URL`, `HWM_BOOTSTRAP_ADMIN`.
 
 ## Checks
 
@@ -112,9 +112,10 @@ bun run lint
 
 ## Deviations from the spec
 
+- **Configuration in MongoDB.** Sites, rooms, walls, nodes, policies, image rings and models are one versioned document in MongoDB, changed in the console (Configuration) or the API. Each change is validated whole with the spec's checks, audited, and kept in a history from which any version can be restored. See [docs/configuration.md](docs/configuration.md).
 - **Live frames.** Nodes send a small picture of each output when it changes, and a full-size one while someone holds a watch lease on it. The controller keeps the latest in memory and serves them (`GET /api/v1/frames`, `POST /api/v1/frames/watches`). The spec has no screen previews; next-ove had them, and only the nodes can take them. See [docs/live-frames.md](docs/live-frames.md).
 - **Enrolment.** A machine with a key nobody enrolled shows a code on its screens and waits; an administrator approves it under Machines in the console, and it starts at once. Enrolled machines are kept in MongoDB (`machines`). A re-imaged machine is recognised by name, serial or MAC, and gets its new key only as an explicit replacement. See [docs/enrolment.md](docs/enrolment.md).
-- **Wall setup.** An administrator places each machine's screens on a wall by eye: the screens show a code, a colour and their piece of one wall-wide picture, and the console moves machines until the picture is whole. The positions are saved in MongoDB (`wall_mappings`) and replace those of the desired state. The spec takes positions from the desired state only. See [docs/wall-setup.md](docs/wall-setup.md).
+- **Wall setup.** An administrator places each machine's screens on a wall by eye: the screens show a code, a colour and their piece of one wall-wide picture, and the console moves machines until the picture is whole. The positions are saved in MongoDB (`wall_mappings`) and replace the wall's positions in the configuration. See [docs/wall-setup.md](docs/wall-setup.md).
 - **Sign-in.** People sign in with an emailed code, implemented here rather than with better-auth. There is no second factor and no recovery account yet. Mail goes through SMTP when `HWM_SMTP_URL` is set, and a copy with its delivery result is kept in the store's outbox.
 - **Client certificates.** API clients are identified by a certificate subject that a trusted proxy puts in a header (`HWM_CLIENT_CERT_HEADER`). The controller does not terminate mTLS itself.
 - **Bridge mux.** Node sessions pass through the bridge without their own end-to-end TLS. Specs and operations are signed, so the bridge can read node frames but cannot forge them.

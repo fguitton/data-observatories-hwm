@@ -1,4 +1,5 @@
-// Schemas for the authored layer: YAML files in the desired-state repository (04-desired-state.md).
+// Schemas for the configuration (04-desired-state.md): sites, rooms, walls, nodes, policies, image rings and models,
+// kept in MongoDB as one versioned document and edited through the facility API.
 import { z } from 'zod';
 import { Id, PanelProtocol } from '@ove/facility-api';
 
@@ -86,7 +87,7 @@ export const NodeFile = z.strictObject({
   mac: Mac,
   ip: z.string().optional(),
   segment: z.string(),
-  /** Supervisor nodes: SHA-256 of the node key's SPKI. Legacy nodes: optional. */
+  /** SHA-256 of the node key's SPKI. Usually set by enrolment in the console; a node without one waits to be enrolled. */
   fingerprint: Fingerprint.optional(),
   model: z.string(),
   outputs: z.array(z.strictObject({ connector: z.string().regex(/^[A-Za-z0-9-]+$/), mode: Mode, rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).default(0) })).min(1),
@@ -124,7 +125,23 @@ export type PolicyFile = z.infer<typeof PolicyFile>;
 export type ImagesFile = z.infer<typeof ImagesFile>;
 export type ModelsFile = z.infer<typeof ModelsFile>;
 
-/** The whole authored layer at one commit. */
+/** The whole configuration, as stored and as exported or imported. */
+export const ConfigBundle = z.strictObject({
+  sites: z.array(SiteFile).default([]),
+  rooms: z.array(RoomFile).default([]),
+  walls: z.array(WallFile).default([]),
+  nodes: z.array(NodeFile).default([]),
+  policies: z.array(PolicyFile).default([]),
+  images: ImagesFile.default({ rings: {}, rollback_after_s: 600 }),
+  models: ModelsFile.default({ panels: {}, nodes: {} })
+});
+export type ConfigBundle = z.infer<typeof ConfigBundle>;
+/** The kinds of object a configuration holds; `images` and `models` are one object each. */
+export const CONFIG_LISTS = ['sites', 'rooms', 'walls', 'nodes', 'policies'] as const;
+export type ConfigList = (typeof CONFIG_LISTS)[number];
+export const CONFIG_OBJECTS = { sites: SiteFile, rooms: RoomFile, walls: WallFile, nodes: NodeFile, policies: PolicyFile } as const;
+
+/** The whole configuration at one version. */
 export type DesiredState = {
   revision: string;
   sites: SiteFile[];

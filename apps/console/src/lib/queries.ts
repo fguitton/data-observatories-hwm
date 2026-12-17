@@ -3,6 +3,8 @@ import {
   AllowedActions,
   AuditRecord,
   Client,
+  Configuration,
+  ConfigurationChange,
   Connection,
   EnrolledMachine,
   Enrolment,
@@ -136,4 +138,10 @@ export const enrolmentsQuery = queryOptions({
 export const machinesQuery = queryOptions({
   queryKey: ['machines'],
   queryFn: ({ signal }) => get('/machines', z.object({ items: z.array(EnrolledMachine) }), undefined, signal)
+});
+
+export const configurationQuery = queryOptions({ queryKey: ['configuration'], queryFn: ({ signal }) => get('/configuration', Configuration, undefined, signal) });
+export const configurationHistoryQuery = queryOptions({
+  queryKey: ['configuration', 'history'],
+  queryFn: ({ signal }) => get('/configuration/history', z.object({ items: z.array(ConfigurationChange) }), undefined, signal)
 });

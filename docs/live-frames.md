@@ -82,5 +82,5 @@ The Windows platform runs the supervisor in the signed-in user's session, names 
 
 - The Windows platform has not been run on Windows; [windows-node.md](windows-node.md) lists what to check there.
 - Legacy (`management: legacy`) nodes send no frames. The old client can take screenshots, but the adapter does not ask it for them.
-- The capture interval, thresholds and sizes are supervisor options. Desired state does not set them yet.
+- The capture interval, thresholds and sizes are supervisor options. The configuration does not set them yet.
 - Frames are not scrubbed of sensitive content. Anyone who can read a wall can see what it shows.

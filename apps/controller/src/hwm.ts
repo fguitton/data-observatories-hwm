@@ -8,7 +8,7 @@ import { actorOf, audit, can } from './access';
 import { evaluateAlerts } from './alerts';
 import type { Ctx } from './context';
 import { commitSpec, deriveBridgeSpec, deriveNodeSpec, loadRuntime, type HoldDoc } from './derive';
-import { loadDesiredState, type FileSource, type LoadIssue } from './desired/loader';
+import { Configuration } from './configuration';
 import { Enrolments } from './enrolment';
 import { emitEvent } from './events';
 import { FrameStore } from './frames';
@@ -28,6 +28,8 @@ export class Hwm {
   readonly frames: FrameStore;
   /** Wall setup: placing each machine's screens on a wall, solved by an admin against a pattern on the screens. */
   readonly setups: WallSetups;
+  /** The configuration in MongoDB: sites, rooms, walls, nodes, policies, rings, models. */
+  readonly config: Configuration;
   /** Machines waiting to be enrolled, and those enrolled in the console (MongoDB). */
   readonly enrolments: Enrolments;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
@@ -38,24 +40,13 @@ export class Hwm {
     this.ops = new Operations(this);
     this.setups = new WallSetups(this);
     this.enrolments = new Enrolments(this);
+    this.config = new Configuration(this);
     this.frames = new FrameStore(ctx, { staleAfterMs: ctx.config.frameStaleAfterMs, watchMax: ctx.config.frameWatchMax, sendToNode: (node, m) => this.sessions.nodes.get(node)?.send(m) });
   }
 
-  /** Load a revision of the authored layer. A revision that fails validation is rejected whole; the previous stays. */
-  async loadDesired(src: FileSource): Promise<{ ok: true; generation: number; changed: boolean } | { ok: false; issues: LoadIssue[] }> {
-    const ctx = this.ctx;
-    const res = await loadDesiredState(src);
-    if (!res.ok) {
-      await emitEvent(ctx, { source: 'spec', level: 'error', message: `desired state ${src.revision} rejected: ${res.issues.length} issue(s); first: ${res.issues[0]!.file} ${res.issues[0]!.path} ${res.issues[0]!.message}` });
-      return res;
-    }
-    ctx.desired = res.state;
-    return this.rebuildTopology();
-  }
-
   /**
-   * Builds the topology from the loaded configuration with the machines enrolled in the console and each wall's
-   * saved screen positions (wall setup), both stored in MongoDB. The topology generation rises whenever the result changes.
+   * Builds the topology from the configuration with the machines enrolled in the console and each wall's saved
+   * screen positions (wall setup), all stored in MongoDB. The topology generation rises whenever the result changes.
    */
   async rebuildTopology(): Promise<{ ok: true; generation: number; changed: boolean }> {
     const ctx = this.ctx;

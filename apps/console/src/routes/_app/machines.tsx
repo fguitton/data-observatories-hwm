@@ -106,7 +106,7 @@ function MachinesPage() {
                   <td className="mono">{e.code}</td>
                   <td className="mono">{e.node}</td>
                   <td>
-                    <Age at={e.last_seen} />
+                    <Age at={e.last_seen} threshold={Infinity} />
                   </td>
                   <td>
                     <button
@@ -156,7 +156,7 @@ function MachinesPage() {
                 <td className="mono">{m.outputs.map((o) => o.connector).join(' / ')}</td>
                 <td className="mono">{m.serial}</td>
                 <td>
-                  <Age at={m.enrolled_at} />
+                  <Age at={m.enrolled_at} threshold={Infinity} />
                 </td>
                 <td>
                   <Unenrol node={m.node} busy={busy === m.node} onConfirm={() => act(m.node, () => request(`/machines/${seg(m.node)}`, { method: 'DELETE' }), `${m.node} is unenrolled.`)} />
@@ -185,7 +185,7 @@ function Waiting(props: { e: Enrolment; busy: boolean; onApprove: (body: { site?
         <span className="mono">{e.node}</span>
         <span className={`pill ${e.connected ? 'ok' : ''}`}>{e.connected ? 'Connected, waiting' : 'Not connected now'}</span>
         <span className="sub m-0">
-          {e.site ? `${e.site}${e.via_bridge ? ` through ${e.via_bridge}` : ''}` : 'connected directly'} · first seen <Age at={e.first_seen} /> · from {e.remote}
+          {e.site ? `${e.site}${e.via_bridge ? ` through ${e.via_bridge}` : ''}` : 'connected directly'} · first seen <Age at={e.first_seen} threshold={Infinity} /> · from {e.remote}
         </span>
       </div>
       <p className="sub">Check that the code on the machine's screens is the one above before approving.</p>

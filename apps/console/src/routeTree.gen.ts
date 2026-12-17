@@ -15,6 +15,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAlertsRouteImport } from './routes/_app/alerts'
 import { Route as AppAuditRouteImport } from './routes/_app/audit'
 import { Route as AppClientsRouteImport } from './routes/_app/clients'
+import { Route as AppConfigurationRouteImport } from './routes/_app/configuration'
 import { Route as AppConnectionsRouteImport } from './routes/_app/connections'
 import { Route as AppEventsRouteImport } from './routes/_app/events'
 import { Route as AppMachinesRouteImport } from './routes/_app/machines'
@@ -51,6 +52,11 @@ const AppAuditRoute = AppAuditRouteImport.update({
 const AppClientsRoute = AppClientsRouteImport.update({
   id: '/clients',
   path: '/clients',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConfigurationRoute = AppConfigurationRouteImport.update({
+  id: '/configuration',
+  path: '/configuration',
   getParentRoute: () => AppRoute,
 } as any)
 const AppConnectionsRoute = AppConnectionsRouteImport.update({
@@ -100,6 +106,7 @@ export interface FileRoutesByFullPath {
   '/alerts': typeof AppAlertsRoute
   '/audit': typeof AppAuditRoute
   '/clients': typeof AppClientsRoute
+  '/configuration': typeof AppConfigurationRoute
   '/connections': typeof AppConnectionsRoute
   '/events': typeof AppEventsRoute
   '/machines': typeof AppMachinesRoute
@@ -114,6 +121,7 @@ export interface FileRoutesByTo {
   '/alerts': typeof AppAlertsRoute
   '/audit': typeof AppAuditRoute
   '/clients': typeof AppClientsRoute
+  '/configuration': typeof AppConfigurationRoute
   '/connections': typeof AppConnectionsRoute
   '/events': typeof AppEventsRoute
   '/machines': typeof AppMachinesRoute
@@ -131,6 +139,7 @@ export interface FileRoutesById {
   '/_app/alerts': typeof AppAlertsRoute
   '/_app/audit': typeof AppAuditRoute
   '/_app/clients': typeof AppClientsRoute
+  '/_app/configuration': typeof AppConfigurationRoute
   '/_app/connections': typeof AppConnectionsRoute
   '/_app/events': typeof AppEventsRoute
   '/_app/machines': typeof AppMachinesRoute
@@ -149,6 +158,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/audit'
     | '/clients'
+    | '/configuration'
     | '/connections'
     | '/events'
     | '/machines'
@@ -163,6 +173,7 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/audit'
     | '/clients'
+    | '/configuration'
     | '/connections'
     | '/events'
     | '/machines'
@@ -179,6 +190,7 @@ export interface FileRouteTypes {
     | '/_app/alerts'
     | '/_app/audit'
     | '/_app/clients'
+    | '/_app/configuration'
     | '/_app/connections'
     | '/_app/events'
     | '/_app/machines'
@@ -237,6 +249,13 @@ declare module '@tanstack/react-router' {
       path: '/clients'
       fullPath: '/clients'
       preLoaderRoute: typeof AppClientsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/configuration': {
+      id: '/_app/configuration'
+      path: '/configuration'
+      fullPath: '/configuration'
+      preLoaderRoute: typeof AppConfigurationRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/connections': {
@@ -302,6 +321,7 @@ interface AppRouteChildren {
   AppAlertsRoute: typeof AppAlertsRoute
   AppAuditRoute: typeof AppAuditRoute
   AppClientsRoute: typeof AppClientsRoute
+  AppConfigurationRoute: typeof AppConfigurationRoute
   AppConnectionsRoute: typeof AppConnectionsRoute
   AppEventsRoute: typeof AppEventsRoute
   AppMachinesRoute: typeof AppMachinesRoute
@@ -317,6 +337,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAlertsRoute: AppAlertsRoute,
   AppAuditRoute: AppAuditRoute,
   AppClientsRoute: AppClientsRoute,
+  AppConfigurationRoute: AppConfigurationRoute,
   AppConnectionsRoute: AppConnectionsRoute,
   AppEventsRoute: AppEventsRoute,
   AppMachinesRoute: AppMachinesRoute,
