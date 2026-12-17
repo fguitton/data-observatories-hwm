@@ -1,0 +1,9 @@
+{
+  "name": "@ove/ingest",
+  "version": "0.1.0",
+  "description": "OVE-HWM telemetry intake: verifies producers, stamps topology, writes events (09-telemetry.md)",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "start": "bun src/main.ts", "build": "bun build --compile src/main.ts --outfile dist/ove-hwm-ingest" },
+  "dependencies": { "@ove/facility-api": "workspace:*", "@ove/spec-schema": "workspace:*", "@ove/store": "workspace:*" }
+}
