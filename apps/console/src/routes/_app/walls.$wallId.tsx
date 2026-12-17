@@ -8,7 +8,7 @@ import { type OperationIntent, OperationDialog } from '~/components/OperationDia
 import { Age, ErrorState, Loading, StaleBanner, StreamBadge } from '~/components/States';
 import { allowedKinds, canHold, type Kind } from '~/lib/access';
 import { formatDuration, formatTime, num, oldest, show } from '~/lib/format';
-import { useEventStream } from '~/lib/hooks';
+import { useEventStream, useFrameWatch } from '~/lib/hooks';
 import type { OperationDraft, OperationT } from '~/lib/operations';
 import { allowedQuery, eventsPage, frameImageUrl, framesQuery, operationQuery, panelQuery, roomQuery, stateQuery, wallQuery } from '~/lib/queries';
 import { applyStateEvent, attentionFor, driftRows, moveSelection, parsePos, positionStatus, type StateEvent } from '~/lib/wall';
@@ -255,12 +255,25 @@ function WallGrid({ wall, state, selected, onSelect, frames }: { wall: WallT; st
   );
 }
 
+/** The selected screen: full size while this panel is open (it holds a watch lease), the preview until that arrives. */
 function FrameView({ frame }: { frame: FrameT }) {
+  const watch = useFrameWatch(frame.output);
+  const full = frame.full;
+  const src = full ? frameImageUrl(frame.output, full.version, 'full') : frameImageUrl(frame.output, frame.version);
+  const size = full
+    ? `full size ${full.width} × ${full.height}`
+    : watch === 'limit'
+      ? 'preview: the most screens that can be watched at full size already are'
+      : watch === 'error'
+        ? 'preview: full size unavailable'
+        : watch === 'watching'
+          ? 'preview, full size on its way'
+          : 'preview';
   return (
     <figure className="m-0 mt-3">
-      <img className={`w-full rounded-[2px] border border-[var(--line)]${frame.stale ? ' frame-stale' : ''}`} src={frameImageUrl(frame.output, frame.version)} alt={`What ${frame.output} shows`} style={{ aspectRatio: '16 / 9', objectFit: 'cover' }} />
+      <img className={`w-full rounded-[2px] border border-[var(--line)]${frame.stale ? ' frame-stale' : ''}`} src={src} alt={`What ${frame.output} shows`} style={{ aspectRatio: '16 / 9', objectFit: 'contain', background: '#000' }} />
       <figcaption className="text-s text-[var(--text-2)] mt-1">
-        Taken {formatTime(frame.taken_at)} · checked <Age at={frame.checked_at} />
+        Taken {formatTime(full?.taken_at ?? frame.taken_at)} · checked <Age at={frame.checked_at} /> · {size}
         {frame.stale ? ' · stale: not confirmed recently or node not connected' : ''}
       </figcaption>
     </figure>

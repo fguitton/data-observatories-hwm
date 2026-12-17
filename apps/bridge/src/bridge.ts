@@ -7,7 +7,7 @@ import type { z } from 'zod';
 import { createPanelDriver, sendWakeOnLan, type PanelDriver, type PanelStatus } from '@ove/drivers';
 import { LegacyAdapter } from '@ove/legacy-adapter';
 import {
-  BridgeSpec, DeviceClient, MuxFrame, OperationEnvelope, verifyDocument,
+  BridgeSpec, DeviceClient, MuxFrame, muxBinary, OperationEnvelope, verifyDocument,
   type ControllerMessage, type DeviceMessage, type ObservedPanel, type StepResult
 } from '@ove/spec-schema';
 
@@ -118,8 +118,9 @@ export class Bridge {
           this.client.sendRaw(JSON.stringify({ t: 'open', sid: ws.data.sid, remote: ws.data.remote } satisfies MuxFrame));
         },
         message: (ws, msg) => {
-          // Opaque: the bridge forwards node frames without parsing them.
-          this.client.sendRaw(JSON.stringify({ t: 'data', sid: ws.data.sid, data: typeof msg === 'string' ? msg : msg.toString() } satisfies MuxFrame));
+          // Opaque: the bridge forwards node messages without parsing them; binary ones (frames) stay binary.
+          if (typeof msg === 'string') this.client.sendRaw(JSON.stringify({ t: 'data', sid: ws.data.sid, data: msg } satisfies MuxFrame));
+          else this.client.sendBytes(muxBinary(ws.data.sid, new Uint8Array(msg)));
         },
         close: (ws) => {
           if (this.streams.get(ws.data.sid) === ws) {

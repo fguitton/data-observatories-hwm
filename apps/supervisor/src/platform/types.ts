@@ -1,6 +1,6 @@
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import type { z } from 'zod';
-import type { FrameImage } from '../frames';
+import type { Raster } from '../frames';
 
 /** A raw record from the browser or the OS, before redaction and stamping. */
 export type RawRecord = {
@@ -28,8 +28,11 @@ export interface Platform {
   identify(o: NodeSpecOutput, seconds: number): Promise<void>;
   blank(o: NodeSpecOutput): Promise<void>;
   capture(o: NodeSpecOutput, maxW: number, maxH: number): Promise<{ mime: string; data: string; width: number; height: number }>;
-  /** A live frame: an image of what the output shows, at most maxW × maxH, with a 32 × 18 greyscale thumbnail to compare. */
-  frame(o: NodeSpecOutput, maxW: number, maxH: number): Promise<FrameImage>;
+  /**
+   * What the output shows, at the pixels it is drawn with, grabbed without disturbing it (no re-rendering at another
+   * size). Live frames are made from this; it is called every few seconds per output.
+   */
+  screen(o: NodeSpecOutput): Promise<Raster>;
   reboot(): Promise<void>;
   powerOff(): Promise<void>;
   showNotEnrolled(info: { serial: string; mac: string; fingerprint: string }): Promise<void>;

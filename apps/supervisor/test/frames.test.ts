@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { encodePng, FrameWatcher, pngThumb, ppmThumb, THUMB_H, THUMB_W, thumbDiff } from '../src/frames';
+import { decodePng, downscale, encodeJpeg, encodePng, FrameWatcher, pngThumb, ppmThumb, solidRaster, THUMB_H, THUMB_W, thumbDiff, thumbOf } from '../src/frames';
+import jpeg from 'jpeg-js';
 
 const flat = (v: number) => new Uint8Array(THUMB_W * THUMB_H).fill(v);
 
@@ -55,6 +56,51 @@ describe('thumbnails', () => {
     const t = ppmThumb(Buffer.concat([header, px]));
     expect(t[0]).toBe(200);
     expect(t[THUMB_W - 1]).toBe(0);
+  });
+
+  test('shrinking averages pixels, keeps the aspect ratio and never enlarges', () => {
+    // a 4-pixel checkerboard averages to grey, where nearest-neighbour would pick one colour
+    const w = 64, h = 36;
+    const r = { width: w, height: h, rgb: new Uint8Array(w * h * 3) };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) r.rgb.fill((x + y) % 2 ? 255 : 0, (y * w + x) * 3, (y * w + x) * 3 + 3);
+    const s = downscale(r, 32, 32);
+    expect([s.width, s.height]).toEqual([32, 18]);
+    expect(Math.abs(s.rgb[0]! - 128)).toBeLessThanOrEqual(1);
+    expect(downscale(r, 1000, 1000)).toBe(r);
+    expect(thumbOf(r)[0]).toBe(128);
+  });
+
+  test('JPEG encoding round-trips to the same picture', () => {
+    const r = solidRaster(320, 180, [200, 40, 40]);
+    const j = encodeJpeg(r, 80);
+    expect(j).toMatchObject({ mime: 'image/jpeg', width: 320, height: 180 });
+    const back = jpeg.decode(j.data, { useTArray: true });
+    const mid = (90 * 320 + 160) * 4;
+    expect(Math.abs(back.data[mid]! - 200)).toBeLessThan(6);
+    expect(Math.abs(back.data[mid + 1]! - 40)).toBeLessThan(6);
+  });
+
+  test('RGBA PNGs (Chrome screenshots) decode to RGB', () => {
+    // re-encode an RGB PNG as RGBA by hand
+    const { deflateSync } = require('node:zlib');
+    const w = 4, h = 2;
+    const raw = Buffer.alloc(h * (w * 4 + 1));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set([10 * x, 20 * y, 30, 255], y * (w * 4 + 1) + 1 + x * 4);
+    const base = Buffer.from(encodePng(w, h, () => [0, 0, 0]));
+    const ihdrAt = base.indexOf(Buffer.from('IHDR')) - 4;
+    base[ihdrAt + 8 + 9] = 6; // colour type RGBA
+    base.writeUInt32BE(Bun.hash.crc32(base.subarray(ihdrAt + 4, ihdrAt + 8 + 13)) >>> 0, ihdrAt + 8 + 13);
+    const idatAt = base.indexOf(Buffer.from('IDAT')) - 4;
+    const body = deflateSync(raw);
+    const chunk = Buffer.alloc(12 + body.length);
+    chunk.writeUInt32BE(body.length, 0);
+    chunk.write('IDAT', 4, 'latin1');
+    body.copy(chunk, 8);
+    chunk.writeUInt32BE(Bun.hash.crc32(chunk.subarray(4, 8 + body.length)) >>> 0, 8 + body.length);
+    const png = Buffer.concat([base.subarray(0, idatAt), chunk, base.subarray(idatAt + 12 + base.readUInt32BE(idatAt))]);
+    const r = decodePng(png);
+    expect([r.width, r.height]).toEqual([4, 2]);
+    expect([...r.rgb.subarray((1 * w + 3) * 3, (1 * w + 3) * 3 + 3)]).toEqual([30, 20, 30]);
   });
 
   test('difference: mean and largest cell, 0–1', () => {

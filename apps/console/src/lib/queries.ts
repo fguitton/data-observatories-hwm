@@ -94,4 +94,5 @@ export const framesQuery = (wall: string) =>
   });
 
 /** Image URL of an output's frame; `version` makes a new image a new URL, so the browser never shows an old one. */
-export const frameImageUrl = (output: string, version: number) => `/api/v1/frames/${encodeURIComponent(output)}/image?v=${version}`;
+export const frameImageUrl = (output: string, version: number, size: 'preview' | 'full' = 'preview') =>
+  `/api/v1/frames/${encodeURIComponent(output)}/image?${size === 'full' ? 'size=full&' : ''}v=${version}`;

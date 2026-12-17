@@ -86,18 +86,7 @@ export const DeviceMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('observed_bridge'), observed: BridgeObserved }),
   z.object({ type: z.literal('op_update'), op_id: z.string(), done: z.boolean(), steps: z.array(StepResult), result: z.record(z.string(), z.unknown()).nullable().optional(), error: z.object({ code: z.string(), message: z.string() }).nullable().optional() }),
   z.object({ type: z.literal('event'), source: z.string(), level: Level, message: z.string().max(8192), output: Id.nullable().optional(), panel: Id.nullable().optional(), node: Id.nullable().optional(), time: Time }),
-  // Live frames: a new image of one output when it changed enough, or a confirmation that it has not.
-  z.object({
-    type: z.literal('frame'),
-    output: Id,
-    taken_at: Time,
-    mime: z.enum(['image/jpeg', 'image/webp', 'image/png']),
-    width: z.int().min(1).max(960),
-    height: z.int().min(1).max(540),
-    /** base64; 960×540 JPEG stays well under this */
-    data: z.string().max(700_000),
-    change: z.number().min(0).max(1)
-  }),
+  // Live frames: images travel as binary messages (FrameHeader + bytes, see encodeFrame); this confirms an unchanged screen.
   z.object({ type: z.literal('frame_unchanged'), output: Id, checked_at: Time }),
   z.object({ type: z.literal('pong'), t: z.number() })
 ]);
@@ -111,9 +100,89 @@ export const ControllerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('node_spec'), spec: NodeSpec }),
   z.object({ type: z.literal('bridge_spec'), spec: BridgeSpec }),
   z.object({ type: z.literal('operation'), envelope: OperationEnvelope }),
+  /**
+   * The outputs of this node someone is watching, and for how much longer (relative, so clocks need not agree).
+   * The whole set each time: an output missing from it is no longer watched. While watched, the node also sends
+   * full-size frames of the output.
+   */
+  z.object({ type: z.literal('frame_watch'), outputs: z.array(z.object({ output: Id, for_ms: z.int().min(0).max(300_000) })) }),
   z.object({ type: z.literal('ping'), t: z.number() })
 ]);
 export type ControllerMessage = z.infer<typeof ControllerMessage>;
+
+export const FRAME_MIME = z.enum(['image/jpeg', 'image/webp', 'image/png']);
+/** Preview frames are small and always sent; full frames are sent only while someone watches the output. */
+export const FrameSize = z.enum(['preview', 'full']);
+export type FrameSize = z.infer<typeof FrameSize>;
+export const FRAME_LIMITS = {
+  preview: { width: 960, height: 540, bytes: 512 * 1024 },
+  full: { width: 3840, height: 2160, bytes: 4 * 1024 * 1024 }
+} as const;
+
+/** The JSON header of a binary frame message: a new image of one output, sent when it changed enough. */
+export const FrameHeader = z.object({
+  type: z.literal('frame'),
+  output: Id,
+  size: FrameSize,
+  taken_at: Time,
+  mime: FRAME_MIME,
+  width: z.int().min(1).max(FRAME_LIMITS.full.width),
+  height: z.int().min(1).max(FRAME_LIMITS.full.height),
+  /** How different the picture was from the last frame of this size sent, 0–1. */
+  change: z.number().min(0).max(1)
+});
+export type FrameHeader = z.infer<typeof FrameHeader>;
+
+/** Checks a decoded frame against the limits of its size; returns a reason when it does not fit. */
+export function frameProblem(h: FrameHeader, bytes: number): string | null {
+  const l = FRAME_LIMITS[h.size];
+  if (h.width > l.width || h.height > l.height) return `${h.size} frame ${h.width}×${h.height} is larger than ${l.width}×${l.height}`;
+  if (bytes > l.bytes) return `${h.size} frame of ${bytes} bytes is larger than ${l.bytes}`;
+  if (bytes === 0) return 'empty frame';
+  return null;
+}
+
+/**
+ * Binary messages carry a JSON header and raw bytes, so images are not inflated by base64:
+ * a 4-byte big-endian header length, the UTF-8 JSON header, then the body.
+ */
+export function encodeBinary(header: unknown, body: Uint8Array): Uint8Array {
+  const h = new TextEncoder().encode(JSON.stringify(header));
+  const out = new Uint8Array(4 + h.length + body.length);
+  new DataView(out.buffer).setUint32(0, h.length);
+  out.set(h, 4);
+  out.set(body, 4 + h.length);
+  return out;
+}
+export function decodeBinary(buf: Uint8Array): { header: unknown; body: Uint8Array } | null {
+  if (buf.length < 4) return null;
+  const n = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(0);
+  if (n > 64 * 1024 || 4 + n > buf.length) return null;
+  try {
+    return { header: JSON.parse(new TextDecoder().decode(buf.subarray(4, 4 + n))), body: buf.subarray(4 + n) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Binary data of one node stream on a bridge's session: byte 0x01, the stream ID's length (one byte), the ID, then
+ * the node's binary message untouched. The bridge never decodes the inner message.
+ */
+export function muxBinary(sid: string, inner: Uint8Array): Uint8Array {
+  const id = new TextEncoder().encode(sid);
+  if (id.length > 255) throw new Error('stream id too long');
+  const out = new Uint8Array(2 + id.length + inner.length);
+  out[0] = 1;
+  out[1] = id.length;
+  out.set(id, 2);
+  out.set(inner, 2 + id.length);
+  return out;
+}
+export function unmuxBinary(buf: Uint8Array): { sid: string; inner: Uint8Array } | null {
+  if (buf.length < 2 || buf[0] !== 1 || buf.length < 2 + buf[1]!) return null;
+  return { sid: new TextDecoder().decode(buf.subarray(2, 2 + buf[1]!)), inner: buf.subarray(2 + buf[1]!) };
+}
 
 /** The string a device signs to prove its key: binds the nonce to the device ID. */
 export function authPayload(id: string, nonce: string): string {

@@ -1,7 +1,7 @@
 // Device sessions. Nodes and bridges prove their enrolled key (fingerprint in Git) by signing a nonce.
 // Nodes behind a bridge arrive as streams multiplexed on the bridge's own session; the bridge never reads them.
 import { randomBytes } from 'node:crypto';
-import { authPayload, ControllerMessage, DeviceMessage, fingerprint, importPublicPem, MuxFrame, verifyBytes } from '@ove/spec-schema';
+import { authPayload, ControllerMessage, decodeBinary, DeviceMessage, fingerprint, FrameHeader, frameProblem, importPublicPem, MuxFrame, unmuxBinary, verifyBytes } from '@ove/spec-schema';
 import type { Hwm } from './hwm';
 import { emitEvent } from './events';
 import { onBridgeConnection, onBridgeObserved, onNodeAck, onNodeConnection, onNodeObserved } from './state';
@@ -22,6 +22,8 @@ export type DeviceSession = {
 
 const PING_MS = 20000;
 
+export type Handlers = { message(text: string): void; binary(bytes: Uint8Array): void; closed(): void };
+
 export class Sessions {
   readonly nodes = new Map<string, DeviceSession>();
   readonly bridges = new Map<string, DeviceSession>();
@@ -39,13 +41,13 @@ export class Sessions {
   }
 
   /** Attach a new channel. Returns handlers for incoming text and close. */
-  attach(ch: RawChannel): { message(text: string): void; closed(): void } {
+  attach(ch: RawChannel): Handlers {
     const ctx = this.hwm.ctx;
     const nonce = randomBytes(24).toString('base64url');
     let hello: Extract<DeviceMessage, { type: 'hello' }> | null = null;
     let session: DeviceSession | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
-    const streams = new Map<string, { message(text: string): void; closed(): void }>();
+    const streams = new Map<string, Handlers>();
     const send = (m: ControllerMessage) => ch.send(JSON.stringify(m));
     const reject = async (reason: string) => {
       send({ type: 'reject', reason });
@@ -131,7 +133,30 @@ export class Sessions {
       await this.onDeviceMessage(session, m);
     };
 
+    // Binary messages: a node's frame (header + image bytes), or a bridge carrying one for a node stream.
+    let badFrames = 0;
+    const onBinary = async (buf: Uint8Array) => {
+      if (!session) return;
+      if (session.kind === 'bridge') {
+        const m = unmuxBinary(buf);
+        if (m) streams.get(m.sid)?.binary(m.inner);
+        return;
+      }
+      const d = decodeBinary(buf);
+      const h = d && FrameHeader.safeParse(d.header);
+      const problem = !d || !h ? 'unreadable binary message' : !h.success ? `bad frame header: ${h.error.issues[0]?.message}` : frameProblem(h.data, d.body.length);
+      if (problem) {
+        // a misbehaving node could send many: report the first few per session only
+        if (++badFrames <= 3) await emitEvent(ctx, { source: 'spec', level: 'warning', node: session.id, message: `frame from ${session.id} refused: ${problem}` });
+        return;
+      }
+      this.hwm.frames.put(session.id, h!.data!, d!.body);
+    };
+
     return {
+      binary: (bytes) => {
+        queue = queue.then(() => onBinary(bytes)).catch((e) => console.error('[sessions]', e));
+      },
       // One message at a time per connection: handling awaits the store, and a later message
       // (the first one after auth, say) must not overtake an earlier one.
       message: (text) => {
@@ -229,9 +254,6 @@ export class Sessions {
         await emitEvent(ctx, { source: source as 'bridge', level: m.level, message: m.message, node, output, panel, site, time: m.time, producer: s.id });
         break;
       }
-      case 'frame':
-        if (s.kind === 'node') this.hwm.frames.put(s.id, m);
-        break;
       case 'frame_unchanged':
         if (s.kind === 'node') this.hwm.frames.confirm(s.id, m.output, m.checked_at);
         break;

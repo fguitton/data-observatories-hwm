@@ -4,4 +4,4 @@ export { LinuxPlatform } from './platform/linux';
 export { DesktopPlatform, DEFAULT_CHROME, type DesktopPlatformOptions } from './platform/desktop';
 export { TelemetryBuffer } from './buffer';
 export type { Platform, RawRecord, HostMetrics } from './platform/types';
-export { FrameWatcher, thumbDiff, pngThumb, ppmThumb, encodePng, THUMB_W, THUMB_H, type FrameImage, type FrameOptions } from './frames';
+export { FrameWatcher, thumbDiff, thumbOf, pngThumb, ppmThumb, decodePng, decodePpm, downscale, encodeJpeg, encodePng, solidRaster, THUMB_W, THUMB_H, type EncodedImage, type FrameOptions, type Raster } from './frames';

@@ -6,9 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem, uptime } from 'node:os';
 import { join } from 'node:path';
 import type { NodeSpecOutput } from '@ove/spec-schema';
-import type { CdpPipe } from './cdp';
 import { LinuxPlatform } from './linux';
-import { pngThumb, THUMB_W, type FrameImage } from '../frames';
+import { decodePng, downscale, encodeJpeg, type Raster } from '../frames';
 import type { HostMetrics } from './types';
 
 export type DesktopPlatformOptions = {
@@ -42,8 +41,6 @@ export const DEFAULT_CHROME: Record<string, string> = {
 export class DesktopPlatform extends LinuxPlatform {
   private scale: number;
   private origin: { x: number; y: number };
-  /** Per connector: the page's pixel ratio, for captures. */
-  private view = new Map<string, { dpr: number }>();
 
   constructor(private d: DesktopPlatformOptions) {
     super({ chromium: d.chrome, profilesDir: d.profilesDir, policyFile: '', dataDir: d.profilesDir, imageVersionFile: '', serial: d.serial, mac: d.mac, followJournal: false });
@@ -110,31 +107,23 @@ export class DesktopPlatform extends LinuxPlatform {
     writeFileSync(file, JSON.stringify(prefs));
   }
 
-  /** Records the page's pixel ratio for captures. */
-  protected override async prepare(cdp: CdpPipe, sessionId: string, o: NodeSpecOutput) {
-    const r = await cdp.send<{ result: { value: number } }>('Runtime.evaluate', { expression: 'devicePixelRatio', returnByValue: true }, sessionId);
-    this.view.set(o.connector, { dpr: r.result.value });
-  }
-
+  /**
+   * The capture operation, made the same way as live frames: one grab, shrunk here. Asking DevTools for a scaled
+   * capture (clip.scale) re-renders the window at that size for a moment, which shows as a flash.
+   */
   override async capture(o: NodeSpecOutput, maxW: number, maxH: number): Promise<{ mime: string; data: string; width: number; height: number }> {
-    const { b, session } = this.browser(o);
-    const { w, h } = this.size(o);
-    const pageDpr = this.view.get(o.connector)?.dpr ?? this.scale;
-    const scale = Math.min(maxW / w, maxH / h, 1);
-    // The clip is in unzoomed pixels, where the zoomed page covers w×h × zoom; the image comes out at clip.scale ×
-    // the screen's pixel ratio (pageDpr / zoom), so clip.scale = scale / pageDpr gives w×h × scale.
-    const r = await b.cdp!.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { x: 0, y: 0, width: w * this.scale, height: h * this.scale, scale: scale / pageDpr } }, session);
-    return { mime: 'image/jpeg', data: r.data, width: Math.round(w * scale), height: Math.round(h * scale) };
+    const img = encodeJpeg(downscale(await this.screen(o), maxW, maxH), 80);
+    return { mime: img.mime, data: Buffer.from(img.data).toString('base64'), width: img.width, height: img.height };
   }
 
-  /** The page as captured above, plus a 32 × 18 PNG of it for the thumbnail. */
-  override async frame(o: NodeSpecOutput, maxW: number, maxH: number): Promise<FrameImage> {
-    const img = await this.capture(o, maxW, maxH);
+  /**
+   * The window's contents at the pixels they are drawn with (on a Retina screen, twice the window's size in points).
+   * No clip and no scale: anything else makes Chrome emulate another size for the capture, and the window flashes.
+   */
+  override async screen(o: NodeSpecOutput): Promise<Raster> {
     const { b, session } = this.browser(o);
-    const { w, h } = this.size(o);
-    const pageDpr = this.view.get(o.connector)?.dpr ?? this.scale;
-    const tiny = await b.cdp!.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: w * this.scale, height: h * this.scale, scale: THUMB_W / w / pageDpr } }, session);
-    return { mime: 'image/jpeg', data: img.data, width: img.width, height: img.height, thumb: pngThumb(Buffer.from(tiny.data, 'base64')) };
+    const r = await b.cdp!.send<{ data: string }>('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true }, session);
+    return decodePng(Buffer.from(r.data, 'base64'));
   }
 
   override async metrics(): Promise<HostMetrics> {

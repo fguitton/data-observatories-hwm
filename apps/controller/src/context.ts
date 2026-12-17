@@ -17,6 +17,8 @@ export type Config = {
   rateLimitPerSecond: number;
   /** A live frame with no confirmation from its node for this long is reported stale. */
   frameStaleAfterMs: number;
+  /** At most this many outputs are watched (sending full-size frames) at once, across all watchers. */
+  frameWatchMax: number;
   build: string;
 };
 
@@ -30,6 +32,7 @@ export const defaultConfig = (over: Partial<Config> = {}): Config => ({
   alertIntervalMs: 15000,
   rateLimitPerSecond: 50,
   frameStaleAfterMs: 90_000,
+  frameWatchMax: 16,
   build: 'dev',
   ...over
 });

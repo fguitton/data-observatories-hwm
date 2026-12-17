@@ -37,7 +37,8 @@ const hwm = createController({
     consoleUrl: env.HWM_CONSOLE_URL ?? 'http://127.0.0.1:3000',
     clientCertHeader: env.HWM_CLIENT_CERT_HEADER ?? null,
     build: env.HWM_BUILD ?? 'dev',
-    ...(env.HWM_FRAME_STALE_AFTER_MS ? { frameStaleAfterMs: Number(env.HWM_FRAME_STALE_AFTER_MS) } : {})
+    ...(env.HWM_FRAME_STALE_AFTER_MS ? { frameStaleAfterMs: Number(env.HWM_FRAME_STALE_AFTER_MS) } : {}),
+    ...(env.HWM_FRAME_WATCH_MAX ? { frameWatchMax: Number(env.HWM_FRAME_WATCH_MAX) } : {})
   }
 });
 

@@ -55,6 +55,12 @@ export class DeviceClient {
   send(m: DeviceMessage): boolean {
     return this.sendRaw(JSON.stringify(m));
   }
+  /** A binary message: a frame (encodeBinary), or a node's frame wrapped by the bridge (muxBinary). */
+  sendBytes(bytes: Uint8Array): boolean {
+    if (!this.connected) return false;
+    this.ws!.send(bytes as Uint8Array<ArrayBuffer>);
+    return true;
+  }
   sendRaw(text: string): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(text);

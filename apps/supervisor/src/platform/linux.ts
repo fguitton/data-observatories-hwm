@@ -9,7 +9,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { z } from 'zod';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import { CdpPipe, type CdpEvent } from './cdp';
-import { ppmThumb, THUMB_W, type FrameImage } from '../frames';
+import { decodePpm, type Raster } from '../frames';
 import type { HostMetrics, Platform, RawRecord } from './types';
 
 export type LinuxPlatformOptions = {
@@ -392,14 +392,11 @@ export class LinuxPlatform implements Platform {
     return { mime: 'image/jpeg', data: Buffer.from(r.stdout).toString('base64'), width: Math.round(w * scale), height: Math.round(h * scale) };
   }
   /** Two compositor screen copies of the output: the image, and a 32-pixel-wide PPM for the thumbnail. */
-  async frame(o: NodeSpecOutput, maxW: number, maxH: number): Promise<FrameImage> {
-    const [w, h] = o.mode.split('@')[0]!.split('x').map(Number) as [number, number];
-    const scale = Math.min(maxW / w, maxH / h, 1);
-    const img = Bun.spawnSync(['grim', '-o', o.connector, '-s', String(scale), '-t', 'jpeg', '-q', '70', '-']);
+  /** One screen copy of the output from the compositor, at its own resolution, as raw PPM (no encoding cost). */
+  async screen(o: NodeSpecOutput): Promise<Raster> {
+    const img = Bun.spawnSync(['grim', '-o', o.connector, '-t', 'ppm', '-']);
     if (img.exitCode !== 0) throw new Error(`screen copy failed: ${img.stderr.toString().trim()}`);
-    const tiny = Bun.spawnSync(['grim', '-o', o.connector, '-s', String(THUMB_W / w), '-t', 'ppm', '-']);
-    if (tiny.exitCode !== 0) throw new Error(`screen copy failed: ${tiny.stderr.toString().trim()}`);
-    return { mime: 'image/jpeg', data: Buffer.from(img.stdout).toString('base64'), width: Math.round(w * scale), height: Math.round(h * scale), thumb: ppmThumb(tiny.stdout) };
+    return decodePpm(img.stdout);
   }
   async reboot() {
     spawn('systemctl', ['reboot'], { stdio: 'ignore', detached: true }); // logind, allowed by one polkit rule

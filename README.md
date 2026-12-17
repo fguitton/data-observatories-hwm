@@ -55,7 +55,7 @@ Then the console, in another terminal:
 HWM_API=http://127.0.0.1:8080 bun --cwd=apps/console run dev
 ```
 
-Open http://localhost:3000 and sign in as `admin@sim.example`. A wall's page draws its grid with what each screen shows (live frames; see [docs/live-frames.md](docs/live-frames.md)). The code arrives in Mailpit; in development mode the sign-in page also shows it. The sim empties its database (`ove_hwm_sim`) at every start, so a restart signs everyone out. Without `SIM_STORE` and `SIM_SMTP_URL` it runs in memory with no services at all.
+Open http://localhost:3000 and sign in as `admin@sim.example`. A wall's page draws its grid with what each screen shows, and the selected screen at full size (live frames; see [docs/live-frames.md](docs/live-frames.md)). The code arrives in Mailpit; in development mode the sign-in page also shows it. The sim empties its database (`ove_hwm_sim`) at every start, so a restart signs everyone out. Without `SIM_STORE` and `SIM_SMTP_URL` it runs in memory with no services at all.
 
 ### What the simulated site is
 
@@ -78,7 +78,7 @@ In dev mode it loads the spec's example desired state. That example contains pla
 HWM_DEV=1 bun apps/controller/src/main.ts
 ```
 
-Main settings: `HWM_STORE` (`mongodb://…`, with the database in the path, or `memory:`), `HWM_SIGNING_KEY` (Ed25519 PEM), `HWM_DESIRED_GIT` with `HWM_DESIRED_REF` (signed commits required unless `HWM_REQUIRE_SIGNED=0`), `HWM_DESIRED_STATE` (a directory instead of Git), `HWM_SECRETS` (JSON of `secret_ref` values), `HWM_SMTP_URL` and `HWM_MAIL_FROM`, `HWM_FRAME_STALE_AFTER_MS`, `HWM_CLIENT_CERT_HEADER`, `HWM_PUBLIC_URL`, `HWM_CONSOLE_URL`, `HWM_BOOTSTRAP_ADMIN`.
+Main settings: `HWM_STORE` (`mongodb://…`, with the database in the path, or `memory:`), `HWM_SIGNING_KEY` (Ed25519 PEM), `HWM_DESIRED_GIT` with `HWM_DESIRED_REF` (signed commits required unless `HWM_REQUIRE_SIGNED=0`), `HWM_DESIRED_STATE` (a directory instead of Git), `HWM_SECRETS` (JSON of `secret_ref` values), `HWM_SMTP_URL` and `HWM_MAIL_FROM`, `HWM_FRAME_STALE_AFTER_MS`, `HWM_FRAME_WATCH_MAX`, `HWM_CLIENT_CERT_HEADER`, `HWM_PUBLIC_URL`, `HWM_CONSOLE_URL`, `HWM_BOOTSTRAP_ADMIN`.
 
 ## Checks
 
@@ -112,7 +112,7 @@ bun run lint
 
 ## Deviations from the spec
 
-- **Live frames.** Nodes send a picture of each output when it changes, and the controller keeps the latest in memory and serves it (`GET /api/v1/frames`). The spec has no screen previews; next-ove had them, and only the nodes can take them. See [docs/live-frames.md](docs/live-frames.md).
+- **Live frames.** Nodes send a small picture of each output when it changes, and a full-size one while someone holds a watch lease on it. The controller keeps the latest in memory and serves them (`GET /api/v1/frames`, `POST /api/v1/frames/watches`). The spec has no screen previews; next-ove had them, and only the nodes can take them. See [docs/live-frames.md](docs/live-frames.md).
 - **Sign-in.** People sign in with an emailed code, implemented here rather than with better-auth. There is no second factor and no recovery account yet. Mail goes through SMTP when `HWM_SMTP_URL` is set, and a copy with its delivery result is kept in the store's outbox.
 - **Client certificates.** API clients are identified by a certificate subject that a trusted proxy puts in a header (`HWM_CLIENT_CERT_HEADER`). The controller does not terminate mTLS itself.
 - **Bridge mux.** Node sessions pass through the bridge without their own end-to-end TLS. Specs and operations are signed, so the bridge can read node frames but cannot forge them.
@@ -124,4 +124,5 @@ bun run lint
 
 - The Linux node platform (`apps/supervisor/src/platform/linux.ts`): DRM connectors, browser launch, CDP, journal following, and frame capture with `grim`.
 - The MDC and PJLink drivers, beyond their simulators.
+- Windows nodes. The observatory's nodes run Windows today and the supervisor has no Windows platform yet (see [docs/live-frames.md](docs/live-frames.md#windows)).
 - Wake-on-LAN, and reachability through `ping`, on the site network.

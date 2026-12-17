@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import type { KeyObject } from 'node:crypto';
 import type { z } from 'zod';
 import {
-  canonicalJson, DeviceClient, fingerprint, NodeSpec, OperationEnvelope, parseContextMarker, publicFromPrivate, RateLimiter, redactMessage, signDocument, verifyDocument,
-  type ControllerMessage, type FieldAck, type StepResult, type TelemetryBatch, type TelemetryRecord
+  canonicalJson, DeviceClient, encodeBinary, fingerprint, frameProblem, NodeSpec, OperationEnvelope, parseContextMarker, publicFromPrivate, RateLimiter, redactMessage, signDocument, verifyDocument,
+  type ControllerMessage, type FieldAck, type FrameHeader, type NodeSpecOutput, type StepResult, type TelemetryBatch, type TelemetryRecord
 } from '@ove/spec-schema';
 import { TelemetryBuffer } from './buffer';
-import { FrameWatcher, type FrameOptions } from './frames';
+import { downscale, encodeJpeg, FrameWatcher, thumbOf, type EncodedImage, type FrameOptions, type Raster } from './frames';
 import type { Platform, RawRecord } from './platform/types';
 
 export const SUPERVISOR_VERSION = '0.1.0';
@@ -55,6 +55,9 @@ export class Supervisor {
   private stopped = false;
   private frames: FrameWatcher | null;
   private framing = false;
+  /** Outputs someone is watching, until when (this node's clock): they also get full-size frames. */
+  private watches = new Map<string, number>();
+  private previewAt = new Map<string, number>();
 
   constructor(private o: SupervisorOptions) {
     mkdirSync(o.stateDir, { recursive: true });
@@ -72,9 +75,12 @@ export class Supervisor {
       cachedGeneration: () => this.spec?.generation ?? null,
       onMessage: (m) => this.onMessage(m),
       onConnected: (c) => {
+        // watches belong to the session: the controller sends them again after a reconnect
+        this.watches.clear();
         if (!c) return;
         // the controller may have restarted and lost its frames: send every output's picture again
         this.frames?.reset();
+        this.previewAt.clear();
         void this.report();
       }
     });
@@ -108,13 +114,14 @@ export class Supervisor {
     this.client.start();
     this.timers.push(setInterval(() => void this.report(), this.o.observeIntervalMs ?? 10000));
     this.timers.push(setInterval(() => void this.ship(), this.o.shipIntervalMs ?? 5000));
-    if (this.frames) this.timers.push(setInterval(() => void this.captureFrames(), this.frames.opts.intervalMs));
+    if (this.frames) this.timers.push(setInterval(() => void this.captureFrames(), this.frames.opts.watchIntervalMs));
   }
 
   /**
-   * Captures every enabled output and sends a frame when it changed enough since the last one sent, or a short
-   * confirmation when it has not for a while. Nothing is captured while the session is down; on reconnect every
-   * output is sent again. One pass at a time: a slow capture delays the next pass instead of piling up.
+   * Captures the outputs and sends a frame when one changed enough since the last frame sent, or a short
+   * confirmation when it has not for a while. Every output is checked every `intervalMs`; a watched one every
+   * `watchIntervalMs`, and it also gets a full-size frame whenever it changed. Nothing is captured while the session
+   * is down; on reconnect every output is sent again. One pass at a time: a slow capture delays the next pass.
    */
   async captureFrames() {
     const w = this.frames;
@@ -125,21 +132,65 @@ export class Supervisor {
         if (this.stopped || !this.client.connected) return;
         if (!o.enabled) {
           w.forget(o.output);
+          w.forget(`${o.output}#full`);
           continue;
         }
-        let f;
+        const now = this.now().getTime();
+        const watched = (this.watches.get(o.output) ?? 0) > now;
+        if (!watched && now - (this.previewAt.get(o.output) ?? 0) < w.opts.intervalMs - 50) continue;
+        this.previewAt.set(o.output, now);
+        let raster: Raster;
         try {
-          f = await this.o.platform.frame(o, w.opts.maxW, w.opts.maxH);
+          raster = await this.o.platform.screen(o);
         } catch {
           continue; // nothing on screen to capture; the controller marks the frame stale
         }
-        const d = w.decide(o.output, f.thumb, this.now().getTime());
-        if (d.action === 'send') this.client.send({ type: 'frame', output: o.output, taken_at: this.iso(), mime: f.mime, width: f.width, height: f.height, data: f.data, change: d.change });
+        const thumb = thumbOf(raster);
+        const d = w.decide(o.output, thumb, now);
+        if (d.action === 'send') this.sendFrame(o, 'preview', encodeJpeg(downscale(raster, w.opts.maxW, w.opts.maxH), 70), d.change);
         else if (d.action === 'confirm') this.client.send({ type: 'frame_unchanged', output: o.output, checked_at: this.iso() });
+        if (!watched) continue;
+        // the full-size frame follows the same comparison, and comes from the same grab
+        const full = w.decide(`${o.output}#full`, thumb, now);
+        if (full.action !== 'send') continue;
+        const [mw, mh] = this.fullSize(o);
+        this.sendFrame(o, 'full', encodeJpeg(downscale(raster, mw, mh), 80), full.change);
       }
     } finally {
       this.framing = false;
     }
+  }
+
+  /** The output's own resolution (rotated outputs are portrait), within the configured limit. */
+  private fullSize(o: NodeSpecOutput): [number, number] {
+    const m = /^(\d+)x(\d+)/.exec(o.mode);
+    let [mw, mh] = m ? [Number(m[1]), Number(m[2])] : [1920, 1080];
+    if (o.rotation === 90 || o.rotation === 270) [mw, mh] = [mh, mw];
+    const k = Math.min(1, this.frames!.opts.fullMaxW / mw, this.frames!.opts.fullMaxH / mh);
+    return [Math.round(mw * k), Math.round(mh * k)];
+  }
+
+  /** Images go as binary messages: a JSON header and the raw bytes, without base64. */
+  private sendFrame(o: NodeSpecOutput, size: FrameHeader['size'], f: EncodedImage, change: number) {
+    const header: FrameHeader = { type: 'frame', output: o.output, size, taken_at: this.iso(), mime: f.mime, width: f.width, height: f.height, change };
+    const body = f.data;
+    const problem = frameProblem(header, body.length);
+    if (problem) {
+      this.frames!.forget(size === 'full' ? `${o.output}#full` : o.output);
+      this.record({ source: 'kernel', level: 'warning', message: `frame not sent: ${problem}`, connector: o.connector });
+      return;
+    }
+    this.client.sendBytes(encodeBinary(header, body));
+  }
+
+  /** The controller's list of watched outputs replaces the last one; a newly watched output sends a full frame at once. */
+  private onWatch(list: { output: string; for_ms: number }[]) {
+    const now = this.now().getTime();
+    const next = new Map<string, number>();
+    for (const { output, for_ms } of list) if (this.spec?.outputs.some((o) => o.output === output)) next.set(output, now + for_ms);
+    for (const output of next.keys()) if (!((this.watches.get(output) ?? 0) > now)) this.frames?.forget(`${output}#full`);
+    this.watches = next;
+    if (next.size) void this.captureFrames();
   }
 
   stop() {
@@ -182,6 +233,7 @@ export class Supervisor {
   private onMessage(m: ControllerMessage) {
     if (m.type === 'node_spec') this.applying = this.applying.then(() => this.onSpec(m.spec)).catch((e) => console.error('[supervisor] spec', e));
     else if (m.type === 'operation') void this.onOperation(m.envelope);
+    else if (m.type === 'frame_watch') this.onWatch(m.outputs);
     else if (m.type === 'reject') console.error(`[supervisor] controller rejected the session: ${m.reason}`);
   }
 

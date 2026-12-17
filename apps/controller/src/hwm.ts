@@ -30,7 +30,7 @@ export class Hwm {
   constructor(readonly ctx: Ctx) {
     this.sessions = new Sessions(this);
     this.ops = new Operations(this);
-    this.frames = new FrameStore(ctx, { staleAfterMs: ctx.config.frameStaleAfterMs });
+    this.frames = new FrameStore(ctx, { staleAfterMs: ctx.config.frameStaleAfterMs, watchMax: ctx.config.frameWatchMax, sendToNode: (node, m) => this.sessions.nodes.get(node)?.send(m) });
   }
 
   /** Load a revision of the authored layer. A revision that fails validation is rejected whole; the previous stays. */

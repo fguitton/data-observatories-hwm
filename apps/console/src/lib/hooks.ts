@@ -1,4 +1,7 @@
+import { FrameWatch } from '@ove/facility-api';
 import { useEffect, useRef, useState } from 'react';
+
+import { ApiError, request } from './api';
 
 /** Current time, ticking every `ms`, so ages re-render. */
 export function useNow(ms = 1000): number {
@@ -59,4 +62,48 @@ export function useEventStream(
   }, [url, names]);
 
   return status;
+}
+
+const WATCH_TTL_S = 30;
+const WATCH_RENEW_MS = 20_000;
+
+/**
+ * Holds a watch lease on one output while mounted, so its node sends full-size frames; renews it while the page is
+ * open and ends it on unmount. The lease also expires by itself if the page goes away without saying so.
+ * Returns 'limit' when the controller already has as many outputs watched as it allows.
+ */
+export function useFrameWatch(output: string | null): 'off' | 'watching' | 'limit' | 'error' {
+  const [state, setState] = useState<'off' | 'watching' | 'limit' | 'error'>('off');
+  useEffect(() => {
+    if (!output) {
+      setState('off');
+      return;
+    }
+    let id: string | null = null;
+    let gone = false;
+    const start = async () => {
+      try {
+        const w = await request('/frames/watches', { method: 'POST', body: { outputs: [output], ttl_s: WATCH_TTL_S }, schema: FrameWatch });
+        if (gone) return void request(`/frames/watches/${w.id}`, { method: 'DELETE' }).catch(() => {});
+        id = w.id;
+        setState('watching');
+      } catch (e) {
+        if (!gone) setState(e instanceof ApiError && e.status === 429 ? 'limit' : 'error');
+      }
+    };
+    void start();
+    const timer = setInterval(() => {
+      if (!id) return void start(); // retry after the limit or an error
+      request(`/frames/watches/${id}`, { method: 'PUT', body: { ttl_s: WATCH_TTL_S }, schema: FrameWatch }).catch(() => {
+        id = null; // expired (the controller restarted, say): take a new one
+        void start();
+      });
+    }, WATCH_RENEW_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+      if (id) void request(`/frames/watches/${id}`, { method: 'DELETE' }).catch(() => {});
+    };
+  }, [output]);
+  return state;
 }

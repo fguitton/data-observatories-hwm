@@ -3,7 +3,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
-  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameQuery, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
+  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
 } from '@ove/facility-api';
 import { RateLimiter } from '@ove/spec-schema';
 import { matches } from '@ove/store';
@@ -14,7 +14,8 @@ import { roomTransitions } from '../derive';
 import { CONSOLE_SOURCES, eventFilter, queryEvents } from '../events';
 import type { Hwm } from '../hwm';
 import { OpError } from '../operations';
-import type { RawChannel } from '../sessions';
+import type { Handlers, RawChannel } from '../sessions';
+import { WatchLimitError } from '../frames';
 import { bridgeState, nodeState, outputState, panelState, wallSummary, type MetricDoc } from '../state';
 import { iso, newId } from '../util';
 import { ApiError, cookie, errorResponse, json, paginate, parseOrThrow, queryObject, readJson, requestId, Router } from './http';
@@ -23,7 +24,7 @@ const SESSION_COOKIE = 'hwm_session';
 const MAX_STREAMS_PER_PRINCIPAL = 8;
 const ListQuery = z.object({ cursor: z.string().optional(), limit: z.int().min(1).max(500).default(100) });
 
-type WsData = { handlers?: { message(t: string): void; closed(): void }; remote: string };
+type WsData = { handlers?: Handlers; remote: string };
 
 export function createApi(hwm: Hwm) {
   const ctx = hwm.ctx;
@@ -247,12 +248,52 @@ export function createApi(hwm: Hwm) {
     });
     r.on('GET', '/frames/{id}/image', async ({ id }) => {
       const rd = await reader();
+      const q = parseOrThrow(FrameImageQuery, queryObject(url));
       const e = hwm.frames.get(id);
       if (!e || !canRead(rd, topo().footprint(id))) throw new ApiError('not_found', `no frame for output ${id}`);
-      const etag = `"${e.version}"`;
-      const headers = { etag, 'cache-control': 'private, no-cache', 'x-frame-taken-at': e.taken_at, 'x-frame-checked-at': e.checked_at };
+      // the full image only exists while the output is watched; otherwise the preview is served, and says so
+      const v = q.size === 'full' && e.full ? e.full : e;
+      const size = v === e ? 'preview' : 'full';
+      const etag = `"${size === 'full' ? 'f' : ''}${v.version}"`;
+      const headers = { etag, 'cache-control': 'private, no-cache', 'x-frame-size': size, 'x-frame-taken-at': v.taken_at, 'x-frame-checked-at': e.checked_at };
       if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
-      return new Response(new Uint8Array(e.data), { headers: { ...headers, 'content-type': e.mime, 'content-length': String(e.data.length) } });
+      return new Response(new Uint8Array(v.data), { headers: { ...headers, 'content-type': v.mime, 'content-length': String(v.data.length) } });
+    });
+    // watch leases: full-size frames of some outputs for a short, renewable while
+    const holderOf = (p: Principal) => (p.kind === 'client' ? `client:${p.client.id}` : `person:${p.person.id}`);
+    const ttlMs = (s: number) => s * 1000;
+    r.on('POST', '/frames/watches', async () => {
+      const p = need();
+      const rd = await readable(ctx, p);
+      const body = parseOrThrow(FrameWatchRequest, await readJson(req));
+      const t = topo();
+      let outputs: string[];
+      if (body.wall) {
+        const w = t.walls.get(body.wall);
+        if (!w || !canRead(rd, t.footprint(body.wall))) throw new ApiError('not_found', `unknown wall ${body.wall}`);
+        outputs = Object.values(w.positions).filter((o): o is string => !!o && t.nodes.get(t.outputs.get(o)?.node ?? '')?.management === 'supervisor');
+      } else {
+        outputs = body.outputs!;
+        for (const o of outputs) if (!t.outputs.has(o) || !canRead(rd, t.footprint(o))) throw new ApiError('not_found', `unknown output ${o}`);
+      }
+      if (!outputs.length) throw new ApiError('invalid', 'no outputs with live frames to watch');
+      try {
+        return json(hwm.frames.watch(holderOf(p), outputs, ttlMs(body.ttl_s)), 201);
+      } catch (e) {
+        if (e instanceof WatchLimitError) throw new ApiError('rate_limited', e.message, { limit: e.limit, watched: e.watched });
+        throw e;
+      }
+    });
+    r.on('PUT', '/frames/watches/{id}', async ({ id }) => {
+      const p = need();
+      const body = parseOrThrow(FrameWatchRenew, await readJson(req));
+      const l = hwm.frames.renew(id, holderOf(p), ttlMs(body.ttl_s));
+      if (!l) throw new ApiError('not_found', `no watch ${id}; it may have expired`);
+      return json(l);
+    });
+    r.on('DELETE', '/frames/watches/{id}', async ({ id }) => {
+      if (!hwm.frames.end(id, holderOf(need()))) throw new ApiError('not_found', `no watch ${id}`);
+      return new Response(null, { status: 204 });
     });
     r.on('GET', '/captures/{id}', async ({ id }) => {
       const rd = await reader();
@@ -693,7 +734,8 @@ export function createApi(hwm: Hwm) {
       ws.data.handlers = hwm.sessions.attach(ch);
     },
     message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
-      ws.data.handlers?.message(typeof msg === 'string' ? msg : msg.toString());
+      if (typeof msg === 'string') ws.data.handlers?.message(msg);
+      else ws.data.handlers?.binary(new Uint8Array(msg));
     },
     close(ws: ServerWebSocket<WsData>) {
       ws.data.handlers?.closed();
