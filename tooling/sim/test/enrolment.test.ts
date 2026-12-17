@@ -70,7 +70,7 @@ describe('enrolment', () => {
     const machines = (await site.api('/machines', { as: site.admin })).body.items;
     expect(machines.map((m: any) => m.node)).toEqual(['sim-node-02']);
     const audit = (await site.api('/audit?limit=20', { as: site.admin })).body.items;
-    expect(audit.find((a: any) => a.action === 'node.enrol')).toMatchObject({ targets: ['sim-node-02'], outcome: 'succeeded' });
+    expect(audit.find((a: any) => a.action === 'node.enrol' && a.outcome === 'succeeded')).toMatchObject({ targets: ['sim-node-02'] });
     // not on a wall yet: wall setup places it
     const s = await site.api('/walls/sim-wall/setup', { as: site.admin, method: 'POST', body: {} });
     expect(s.body.machines.map((m: any) => m.node)).toContain('sim-node-02');

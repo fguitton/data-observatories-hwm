@@ -24,6 +24,16 @@ beforeAll(async () => {
   site = await startSite({ nodes: 2, outputsPerNode: 2, legacyNodes: 0, config: { frameStaleAfterMs: 3000, frameWatchMax: 3 } });
   site.hwm.frames.fullGraceMs = 300;
   await waitFor(async () => (await site.api('/frames', { as: site.admin })).body.items.length === 4, 15000, 'four frames');
+  // a screen still loading sends a black frame, then its page: wait until no frame changes for a while
+  const versions = async () => JSON.stringify((await site.api('/frames', { as: site.admin })).body.items.map((f: any) => f.version));
+  let last = '';
+  await waitFor(async () => {
+    await Bun.sleep(500);
+    const v = await versions();
+    const steady = v === last;
+    last = v;
+    return steady;
+  }, 15000, 'steady frames');
 });
 afterAll(async () => site?.stop());
 

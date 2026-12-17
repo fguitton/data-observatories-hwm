@@ -33,7 +33,7 @@ async function ready() {
 }
 
 beforeAll(async () => {
-  site = await startSite({ nodes: 2, outputsPerNode: 2, legacyNodes: 1, grace: 'PT1S' });
+  site = await startSite({ nodes: 2, outputsPerNode: 2, legacyNodes: 1, grace: 'PT3S' });
   await person('p-viewer', viewer, 'viewer');
   await person('p-operator', operator, 'operator', { kind: 'room', id: 'sim-room' });
   await person('p-engineer', engineer, 'engineer');
