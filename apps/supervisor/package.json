@@ -1,0 +1,9 @@
+{
+  "name": "@ove/supervisor",
+  "version": "0.1.0",
+  "description": "OVE-HWM node supervisor: applies the signed spec, reports observed state, runs operations, ships telemetry",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "start": "bun src/main.ts", "build": "bun build --compile src/main.ts --outfile dist/ove-hwm-supervisor" },
+  "dependencies": { "@ove/facility-api": "workspace:*", "@ove/spec-schema": "workspace:*" }
+}
