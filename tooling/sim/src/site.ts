@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { stringify } from 'yaml';
 import type { KeyObject } from 'node:crypto';
 import { Bridge } from '@ove/bridge';
-import { bootstrapAdmin, createController, directorySource, OutboxMailer, serve, type Config, type Hwm } from '@ove/controller';
+import { bootstrapAdmin, createController, directorySource, OutboxMailer, serve, SmtpMailer, type Config, type Hwm } from '@ove/controller';
 import { sim as driverSim } from '@ove/drivers';
 import { createIngest } from '@ove/ingest';
 import { startLegacyClientSim, type LegacyClientSim } from '@ove/legacy-client-sim';
 import { fingerprint, generateKeys, type KeyPair } from '@ove/spec-schema';
-import { MemoryStore, type Store } from '@ove/store';
-import { SimPlatform, Supervisor } from '@ove/supervisor';
+import { MemoryStore, MongoStore, type Store } from '@ove/store';
+import { DesktopPlatform, SimPlatform, Supervisor } from '@ove/supervisor';
+import { startContentServer } from './content';
 
 export type SiteOptions = {
   nodes?: number;
@@ -22,11 +23,23 @@ export type SiteOptions = {
   config?: Partial<Config>;
   fast?: boolean;
   dir?: string;
+  /** Controller port; 0 picks a free one. */
+  port?: number;
+  /** `mongodb://…` to use MongoDB instead of memory. The database is emptied at start. */
+  storeUrl?: string;
+  /** `smtp://…` to deliver mail (Mailpit in compose.yaml) as well as keeping it in the outbox. */
+  smtpUrl?: string;
+  /**
+   * Run the nodes on real Chrome windows (DesktopPlatform) showing a local stand-in wall page, instead of the
+   * virtual platform. The wall is laid out one row per node.
+   */
+  chrome?: { path: string; scale?: number; contentPort?: number };
 };
 
-export type SimNode = { id: string; keys: KeyPair; platform: SimPlatform; supervisor: Supervisor; stateDir: string; up: boolean };
+/** `platform` is the virtual platform; in Chrome mode `desktop` drives real windows and the supervisor uses it. */
+export type SimNode = { id: string; keys: KeyPair; platform: SimPlatform; desktop: DesktopPlatform | null; supervisor: Supervisor; stateDir: string; up: boolean };
 
-export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly'] }) {
+export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number }) {
   const w = (p: string, v: unknown) => {
     mkdirSync(join(dir, p, '..'), { recursive: true });
     writeFileSync(join(dir, p), stringify(v));
@@ -52,16 +65,16 @@ export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerp
     id: 'sim-wall',
     room: 'sim-room',
     name: 'Simulated wall',
-    grid: { cols, rows: 1 },
+    grid: { cols: o.wallCols ?? cols, rows: o.wallCols ? Math.ceil(outputs.length / o.wallCols) : 1 },
     screen_px: { w: 1920, h: 1080 },
-    url_template: 'https://vizzy.example/wall/?w={wall}&c={c}&r={r}',
+    url_template: `${o.contentOrigin ?? 'https://vizzy.example'}/wall/?w={wall}&c={c}&r={r}`,
     policy: 'wall-default',
-    positions: Object.fromEntries(outputs.map((out, i) => [`${i + 1}:1`, out]))
+    positions: Object.fromEntries(outputs.map((out, i) => (o.wallCols ? [`${(i % o.wallCols) + 1}:${Math.floor(i / o.wallCols) + 1}`, out] : [`${i + 1}:1`, out])))
   });
   for (const n of o.nodes) w(`nodes/${n.id}.yaml`, { id: n.id, site: 'sim-site', serial: `SN-${n.id}`, mac: macFor(n.id), segment: 'sim-lan', fingerprint: n.fingerprint, model: 'render-node-2024', outputs: n.connectors.map((c) => ({ connector: c, mode: '1920x1080@60' })), image_ring: 'ring-2' });
   for (const l of o.legacy)
     w(`nodes/${l.id}.yaml`, { id: l.id, site: 'sim-site', management: 'legacy', serial: `SN-${l.id}`, mac: macFor(l.id), ip: '127.0.0.1', segment: 'sim-lan', model: 'render-node-2024', outputs: Array.from({ length: l.displays }, (_, i) => ({ connector: `DP-${i + 1}`, mode: '1920x1080@60' })), image_ring: 'ring-2', legacy: { port: l.port, secret_ref: `legacy/${l.id}`, displays: Object.fromEntries(Array.from({ length: l.displays }, (_, i) => [String(i), `DP-${i + 1}`])) } });
-  w('policies/wall-default.yaml', { id: 'wall-default', url_allowlist: ['https://vizzy.example'] });
+  w('policies/wall-default.yaml', { id: 'wall-default', url_allowlist: [o.contentOrigin ?? 'https://vizzy.example'] });
   w('images.yaml', { rings: { 'ring-2': { version: '2026.12.1' } }, rollback_after_s: 600 });
   w('models.yaml', {
     panels: { 'samsung-qm55c': { protocol: 'mdc', inputs: ['DisplayPort 1', 'HDMI1', 'HDMI2'], temp_warn_c: 60, temp_max_c: 70 }, 'generic-pjlink': { protocol: 'pjlink', inputs: ['HDMI1', 'HDMI2'] } },
@@ -79,7 +92,9 @@ export async function startSite(opts: SiteOptions = {}) {
   const fast = opts.fast ?? true;
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'ove-sim-'));
   const desiredDir = join(dir, 'desired-state');
-  const store: Store = new MemoryStore();
+  const store: Store = opts.storeUrl ? await MongoStore.connect(opts.storeUrl) : new MemoryStore();
+  if (store instanceof MongoStore) await store.dropDatabase();
+  const mailer = opts.smtpUrl ? new SmtpMailer(store, opts.smtpUrl, 'OVE-HWM sim <hwm@sim.example>') : new OutboxMailer(store, false);
   const controllerKeys = generateKeys();
   const bridgeKeys = generateKeys();
   const nodeCount = opts.nodes ?? 2;
@@ -94,7 +109,10 @@ export async function startSite(opts: SiteOptions = {}) {
   const legacySims: { id: string; sim: LegacyClientSim }[] = [];
   for (let i = 0; i < (opts.legacyNodes ?? 1); i++) legacySims.push({ id: `sim-legacy-${String(i + 1).padStart(2, '0')}`, sim: await startLegacyClientSim({ key: legacyKey, displays: [0], reboot_ms: 300, hold_ms: 3500 }) });
 
+  const content = opts.chrome ? startContentServer(opts.chrome.contentPort ?? 0) : null;
   writeDesiredState(desiredDir, {
+    contentOrigin: content ? `http://127.0.0.1:${content.port}` : undefined,
+    wallCols: opts.chrome ? per : undefined,
     nodes: nodeKeys.map((n) => ({ id: n.id, fingerprint: fingerprint(n.keys.publicKey), connectors })),
     legacy: legacySims.map((l) => ({ id: l.id, port: l.sim.port, displays: 1 })),
     bridgeFp: fingerprint(bridgeKeys.publicKey),
@@ -106,11 +124,11 @@ export async function startSite(opts: SiteOptions = {}) {
 
   const secrets: Record<string, string> = { 'pjlink/projector-1': 'projector-secret' };
   for (const l of legacySims) secrets[`legacy/${l.id}`] = legacyKey;
-  const hwm: Hwm = createController({ store, mailer: new OutboxMailer(store, false), privateKey: controllerKeys.privateKey, secrets, config: { dev: true, clientCertHeader: 'x-client-cert-subject', alertIntervalMs: 3600000, rateLimitPerSecond: 1000, ...opts.config } });
+  const hwm: Hwm = createController({ store, mailer, privateKey: controllerKeys.privateKey, secrets, config: { dev: true, clientCertHeader: 'x-client-cert-subject', alertIntervalMs: 3600000, rateLimitPerSecond: 1000, ...opts.config } });
   const loaded = await hwm.loadDesired(directorySource(desiredDir, 'sim-1'));
   if (!loaded.ok) throw new Error('sim desired state invalid: ' + JSON.stringify(loaded.issues));
   const adminId = (await bootstrapAdmin(hwm, 'admin@sim.example', 'Sim Admin'))!;
-  const controller = serve(hwm, 0, '127.0.0.1');
+  const controller = serve(hwm, opts.port ?? 0, '127.0.0.1');
   const ingest = createIngest(store);
   const ingestServer = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: ingest.fetch });
   const base = `http://127.0.0.1:${controller.port}`;
@@ -144,7 +162,7 @@ export async function startSite(opts: SiteOptions = {}) {
   for (const { id, keys } of nodeKeys) {
     macToNode.set(macFor(id), id);
     const stateDir = join(dir, 'nodes', id);
-    const entry = { id, keys, stateDir, up: true } as SimNode;
+    const entry = { id, keys, stateDir, up: true, desktop: null } as SimNode;
     entry.platform = new SimPlatform({
       serial: `SN-${id}`,
       mac: macFor(id),
@@ -156,6 +174,21 @@ export async function startSite(opts: SiteOptions = {}) {
         entry.supervisor.client.stop();
       }
     });
+    if (opts.chrome)
+      entry.desktop = new DesktopPlatform({
+        chrome: opts.chrome.path,
+        profilesDir: join(stateDir, 'profiles'),
+        serial: `SN-${id}`,
+        mac: macFor(id),
+        connectors,
+        scale: opts.chrome.scale ?? 0.25,
+        imageVersion: '2026.12.1', // the ring's version, as the virtual platform reports
+        onReboot: () => setTimeout(() => void entry.supervisor.coldBoot(), 1000),
+        onPowerOff: () => {
+          entry.up = false;
+          entry.supervisor.client.stop();
+        }
+      });
     entry.supervisor = makeSupervisor(entry, `ws://127.0.0.1:${bridge.nodePort}/node`, controllerKeys.publicKey, `http://127.0.0.1:${ingestServer.port}/ingest/v1/batch`, fast);
     nodes.set(id, entry);
     await entry.supervisor.start();
@@ -195,12 +228,18 @@ export async function startSite(opts: SiteOptions = {}) {
     await mdc.close();
     await pj.close();
     for (const l of legacySims) await l.sim.close();
+    for (const n of nodes.values()) n.desktop?.shutdown();
+    content?.stop(true);
+    if (mailer instanceof SmtpMailer) mailer.close();
+    // let writes already in flight (reports, events) finish before the connection goes
+    if (store instanceof MongoStore) await new Promise((r) => setTimeout(r, 500));
+    await store.close();
   }
-  return { dir, desiredDir, store, hwm, controller, base, ingest, bridge, nodes, mdc, pj, legacySims, controllerKeys, adminId, admin: 'admin@sim.example', signIn, api, stop };
+  return { dir, desiredDir, content, store, hwm, controller, base, ingest, bridge, nodes, mdc, pj, legacySims, controllerKeys, adminId, admin: 'admin@sim.example', signIn, api, stop };
 }
 
-export function makeSupervisor(n: { id: string; keys: KeyPair; platform: SimPlatform; stateDir: string }, url: string, controllerKey: KeyObject, ingestUrl: string | null, fast = true) {
-  return new Supervisor({ id: n.id, privateKey: n.keys.privateKey, controllerKey, url, ingestUrl, platform: n.platform, stateDir: n.stateDir, observeIntervalMs: fast ? 150 : 10000, shipIntervalMs: fast ? 150 : 5000 });
+export function makeSupervisor(n: { id: string; keys: KeyPair; platform: SimPlatform; desktop?: DesktopPlatform | null; stateDir: string }, url: string, controllerKey: KeyObject, ingestUrl: string | null, fast = true) {
+  return new Supervisor({ id: n.id, privateKey: n.keys.privateKey, controllerKey, url, ingestUrl, platform: n.desktop ?? n.platform, stateDir: n.stateDir, observeIntervalMs: fast ? 150 : 10000, shipIntervalMs: fast ? 150 : 5000, frames: { intervalMs: fast ? 150 : 2000, confirmEveryMs: fast ? 1000 : 30000 } });
 }
 
 export type Site = Awaited<ReturnType<typeof startSite>>;

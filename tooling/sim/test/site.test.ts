@@ -271,6 +271,15 @@ describe('Vizzy: client certificate reads, person token acts', () => {
     const verifier = crypto.randomUUID() + crypto.randomUUID();
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const q = new URLSearchParams({ response_type: 'code', client_id: 'vizzy-staging', redirect_uri: 'https://vizzy.example/facility/callback', code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz' });
+    // without a session the person is sent to the console's sign-in page, which brings them back here
+    const anon = await fetch(`${site.base}/oauth/authorize?${q}`, { redirect: 'manual' });
+    expect(anon.status).toBe(302);
+    const signIn = new URL(anon.headers.get('location')!);
+    expect(signIn.pathname).toBe('/sign-in');
+    expect(signIn.searchParams.get('redirect')).toBe(`/oauth/authorize?${q}`);
+    const root = await fetch(`${site.base}/`, { redirect: 'manual' });
+    expect(root.status).toBe(302);
+    expect(root.headers.get('location')).toBe(new URL(anon.headers.get('location')!).origin);
     const cookie = await site.signIn(engineer);
     const page = await fetch(`${site.base}/oauth/authorize?${q}`, { headers: { cookie } });
     const html = await page.text();

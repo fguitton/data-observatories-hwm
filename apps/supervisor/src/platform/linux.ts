@@ -9,6 +9,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { z } from 'zod';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import { CdpPipe, type CdpEvent } from './cdp';
+import { ppmThumb, THUMB_W, type FrameImage } from '../frames';
 import type { HostMetrics, Platform, RawRecord } from './types';
 
 export type LinuxPlatformOptions = {
@@ -19,25 +20,27 @@ export type LinuxPlatformOptions = {
   imageVersionFile: string; // /etc/ove-image-version
   serial: string;
   mac: string;
+  /** Follow the systemd journal for kernel, GPU and crash events (default true). */
+  followJournal?: boolean;
 };
 
-type Browser = { spec: NodeSpecOutput; proc: ChildProcess | null; cdp: CdpPipe | null; loaded: boolean; crashes: number[]; lastError: string | null; backoffMs: number; stopping: boolean; restartTimer?: ReturnType<typeof setTimeout> };
+export type Browser = { spec: NodeSpecOutput; proc: ChildProcess | null; cdp: CdpPipe | null; loaded: boolean; crashes: number[]; lastError: string | null; backoffMs: number; stopping: boolean; restartTimer?: ReturnType<typeof setTimeout> };
 
 const LEVEL: Record<string, RawRecord['level']> = { verbose: 'debug', debug: 'debug', log: 'info', info: 'info', warning: 'warning', warn: 'warning', error: 'error', assert: 'error' };
 
 export class LinuxPlatform implements Platform {
   readonly serial: string;
   readonly mac: string;
-  private browsers = new Map<string, Browser>();
+  protected browsers = new Map<string, Browser>();
   private listeners: ((r: RawRecord) => void)[] = [];
   private lastCpu: { idle: number; total: number } | null = null;
-  private policy: string | null = null;
+  protected policy: string | null = null;
   private journal: ChildProcess | null = null;
 
-  constructor(private o: LinuxPlatformOptions) {
+  constructor(protected o: LinuxPlatformOptions) {
     this.serial = o.serial;
     this.mac = o.mac;
-    this.followJournal();
+    if (o.followJournal !== false) this.followJournal();
   }
 
   imageVersion() {
@@ -53,7 +56,7 @@ export class LinuxPlatform implements Platform {
   onRecord(cb: (r: RawRecord) => void) {
     this.listeners.push(cb);
   }
-  private emit(r: RawRecord) {
+  protected emit(r: RawRecord) {
     for (const l of this.listeners) l(r);
   }
 
@@ -76,7 +79,7 @@ export class LinuxPlatform implements Platform {
         AutofillCreditCardEnabled: false
       };
       const text = JSON.stringify(policy, null, 2);
-      writeFileSync(this.o.policyFile, text);
+      this.writePolicy(text);
       this.policy = createHash('sha256').update(text).digest('hex').slice(0, 16);
       acks.push({ field: 'policies', status: 'applied' });
     } catch (e) {
@@ -105,8 +108,13 @@ export class LinuxPlatform implements Platform {
     return acks;
   }
 
+  /** Writes the managed Chromium policy the browsers read at start. */
+  protected writePolicy(text: string) {
+    writeFileSync(this.o.policyFile, text);
+  }
+
   /** DRM connectors reported as connected: /sys/class/drm/card*-<connector>/status. */
-  private connectors(): Set<string> {
+  protected connectors(): Set<string> {
     const out = new Set<string>();
     try {
       for (const d of readdirSync('/sys/class/drm')) {
@@ -124,7 +132,7 @@ export class LinuxPlatform implements Platform {
     return out;
   }
 
-  private stop(b: Browser) {
+  protected stop(b: Browser) {
     b.stopping = true;
     clearTimeout(b.restartTimer);
     b.proc?.kill('SIGTERM');
@@ -133,7 +141,7 @@ export class LinuxPlatform implements Platform {
     b.loaded = false;
   }
 
-  private async restart(o: NodeSpecOutput, keepCrashes?: number[]) {
+  protected async restart(o: NodeSpecOutput, keepCrashes?: number[]) {
     const old = this.browsers.get(o.connector);
     if (old) this.stop(old);
     const b: Browser = { spec: o, proc: null, cdp: null, loaded: false, crashes: keepCrashes ?? old?.crashes ?? [], lastError: null, backoffMs: old?.backoffMs ?? 1000, stopping: false };
@@ -141,12 +149,7 @@ export class LinuxPlatform implements Platform {
     if (!o.enabled || !o.url) return;
     const profile = join(this.o.profilesDir, o.profile);
     mkdirSync(profile, { recursive: true }); // persistent; never wiped (Vizzy's screen identity lives here)
-    const [w, h] = o.mode.split('@')[0]!.split('x');
-    const proc = spawn(
-      this.o.chromium,
-      ['--kiosk', '--no-first-run', '--noerrdialogs', '--disable-session-crashed-bubble', '--remote-debugging-pipe', `--user-data-dir=${profile}`, `--window-size=${w},${h}`, '--ozone-platform=wayland', `--class=ove-output-${o.connector}`, 'about:blank'],
-      { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], env: { ...process.env, OVE_OUTPUT: o.connector } }
-    );
+    const proc = spawn(this.o.chromium, this.browserArgs(o, profile), { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], env: { ...process.env, OVE_OUTPUT: o.connector } });
     b.proc = proc;
     const cdp = new CdpPipe(proc.stdio[3] as Writable, proc.stdio[4] as Readable);
     b.cdp = cdp;
@@ -168,9 +171,19 @@ export class LinuxPlatform implements Platform {
     if (!page) throw new Error('no page target');
     const { sessionId } = await cdp.send<{ sessionId: string }>('Target.attachToTarget', { targetId: page.targetId, flatten: true });
     await this.enable(cdp, sessionId, true);
+    await this.prepare(cdp, sessionId, o);
     await cdp.send('Page.navigate', { url: o.url }, sessionId);
     (b as Browser & { session?: string }).session = sessionId;
   }
+
+  /** Command line of the browser for one output; it must keep `--remote-debugging-pipe`. */
+  protected browserArgs(o: NodeSpecOutput, profile: string): string[] {
+    const [w, h] = o.mode.split('@')[0]!.split('x');
+    return ['--kiosk', '--no-first-run', '--noerrdialogs', '--disable-session-crashed-bubble', '--remote-debugging-pipe', `--user-data-dir=${profile}`, `--window-size=${w},${h}`, '--ozone-platform=wayland', `--class=ove-output-${o.connector}`, 'about:blank'];
+  }
+
+  /** Runs on the output's page before it loads its URL. The kiosk needs nothing here. */
+  protected async prepare(_cdp: CdpPipe, _sessionId: string, _o: NodeSpecOutput): Promise<void> {}
 
   private async enable(cdp: CdpPipe, sessionId: string, main: boolean) {
     await Promise.all([
@@ -184,11 +197,15 @@ export class LinuxPlatform implements Platform {
   }
 
   private onCdp(b: Browser, e: CdpEvent) {
+    // a browser being replaced can still deliver its last events after its pipe was let go
+    if (b.stopping || !b.cdp) return;
     const c = b.spec.connector;
     const p = e.params as Record<string, any>;
     switch (e.method) {
       case 'Target.attachedToTarget':
-        void this.enable(b.cdp!, p.sessionId, false); // frames and workers, including sandboxed ones (X10)
+        // frames and workers, including sandboxed ones (X10); the page itself already has its own session, and a
+        // second enabled session on it would report every console line twice
+        if (p.targetInfo?.type !== 'page') void this.enable(b.cdp, p.sessionId, false);
         break;
       case 'Runtime.consoleAPICalled': {
         const text = (p.args as { value?: unknown; description?: string }[]).map((a) => (a.value !== undefined ? (typeof a.value === 'string' ? a.value : JSON.stringify(a.value)) : a.description ?? '')).join(' ');
@@ -341,7 +358,7 @@ export class LinuxPlatform implements Platform {
     else if (e.UNIT && /failed|Failed with result/.test(msg)) this.emit({ source: 'kernel', level: 'error', message: `${e.UNIT}: ${msg}`, connector: null });
   }
 
-  private browser(o: NodeSpecOutput) {
+  protected browser(o: NodeSpecOutput) {
     const b = this.browsers.get(o.connector);
     const session = (b as (Browser & { session?: string }) | undefined)?.session;
     if (!b?.cdp || !session) throw new Error('browser not running');
@@ -373,6 +390,16 @@ export class LinuxPlatform implements Platform {
     const r = Bun.spawnSync(['grim', '-o', o.connector, '-s', String(scale), '-t', 'jpeg', '-q', '80', '-']);
     if (r.exitCode !== 0) throw new Error(`screen copy failed: ${r.stderr.toString().trim()}`);
     return { mime: 'image/jpeg', data: Buffer.from(r.stdout).toString('base64'), width: Math.round(w * scale), height: Math.round(h * scale) };
+  }
+  /** Two compositor screen copies of the output: the image, and a 32-pixel-wide PPM for the thumbnail. */
+  async frame(o: NodeSpecOutput, maxW: number, maxH: number): Promise<FrameImage> {
+    const [w, h] = o.mode.split('@')[0]!.split('x').map(Number) as [number, number];
+    const scale = Math.min(maxW / w, maxH / h, 1);
+    const img = Bun.spawnSync(['grim', '-o', o.connector, '-s', String(scale), '-t', 'jpeg', '-q', '70', '-']);
+    if (img.exitCode !== 0) throw new Error(`screen copy failed: ${img.stderr.toString().trim()}`);
+    const tiny = Bun.spawnSync(['grim', '-o', o.connector, '-s', String(THUMB_W / w), '-t', 'ppm', '-']);
+    if (tiny.exitCode !== 0) throw new Error(`screen copy failed: ${tiny.stderr.toString().trim()}`);
+    return { mime: 'image/jpeg', data: Buffer.from(img.stdout).toString('base64'), width: Math.round(w * scale), height: Math.round(h * scale), thumb: ppmThumb(tiny.stdout) };
   }
   async reboot() {
     spawn('systemctl', ['reboot'], { stdio: 'ignore', detached: true }); // logind, allowed by one polkit rule

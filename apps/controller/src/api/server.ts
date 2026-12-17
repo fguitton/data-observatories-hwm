@@ -3,7 +3,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
-  API_VERSION, ClientPatch, ClientRequest, EventQuery, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
+  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameQuery, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
 } from '@ove/facility-api';
 import { RateLimiter } from '@ove/spec-schema';
 import { matches } from '@ove/store';
@@ -232,6 +232,27 @@ export function createApi(hwm: Hwm) {
       const since = url.searchParams.get('since') ?? undefined;
       const page = await hwm.ops.list({ target, since }, q.cursor, q.limit);
       return json({ items: page.items.filter((op) => op.targets.every((t) => canRead(rd, ctx.topo?.footprint(t) ?? null))), next_cursor: page.next_cursor });
+    });
+    // live frames: the latest picture of each output, from memory (docs/live-frames.md)
+    r.on('GET', '/frames', async () => {
+      const rd = await reader();
+      const q = parseOrThrow(FrameQuery, queryObject(url));
+      const items = hwm.frames
+        .list()
+        .map((e) => hwm.frames.public(e))
+        .filter((f) => (!q.wall || f.wall === q.wall) && (!q.node || f.node === q.node) && (!q.output || f.output === q.output))
+        .filter((f) => canRead(rd, topo().footprint(f.output)))
+        .sort((a, b) => (a.wall ?? '').localeCompare(b.wall ?? '') || (a.r ?? 0) - (b.r ?? 0) || (a.c ?? 0) - (b.c ?? 0) || a.output.localeCompare(b.output));
+      return json({ items });
+    });
+    r.on('GET', '/frames/{id}/image', async ({ id }) => {
+      const rd = await reader();
+      const e = hwm.frames.get(id);
+      if (!e || !canRead(rd, topo().footprint(id))) throw new ApiError('not_found', `no frame for output ${id}`);
+      const etag = `"${e.version}"`;
+      const headers = { etag, 'cache-control': 'private, no-cache', 'x-frame-taken-at': e.taken_at, 'x-frame-checked-at': e.checked_at };
+      if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers });
+      return new Response(new Uint8Array(e.data), { headers: { ...headers, 'content-type': e.mime, 'content-length': String(e.data.length) } });
     });
     r.on('GET', '/captures/{id}', async ({ id }) => {
       const rd = await reader();
@@ -601,7 +622,7 @@ export function createApi(hwm: Hwm) {
     const person = session ? await personForSession(ctx, session) : null;
     if (!person || !session) {
       const next = `${url.pathname}?${url.searchParams.toString()}`;
-      return new Response(null, { status: 302, headers: { location: `${ctx.config.consoleUrl}/signin?next=${encodeURIComponent(next)}` } });
+      return new Response(null, { status: 302, headers: { location: `${ctx.config.consoleUrl}/sign-in?redirect=${encodeURIComponent(next)}` } });
     }
     const back = new URL(q.redirect_uri);
     if (q.state) back.searchParams.set('state', q.state);
@@ -642,6 +663,8 @@ export function createApi(hwm: Hwm) {
       }
       const a = await authRoutes(req, url);
       if (a) return a;
+      // The controller serves no pages; people who open it in a browser want the console.
+      if (url.pathname === '/' && req.method === 'GET') return new Response(null, { status: 302, headers: { location: ctx.config.consoleUrl } });
       const base = `/api/${API_VERSION}`;
       if (!url.pathname.startsWith(base + '/') ) throw new ApiError('not_found', 'no such route');
       const path = url.pathname.slice(base.length);

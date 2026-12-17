@@ -15,6 +15,8 @@ export type Config = {
   nodeOfflineAfterS: number;
   alertIntervalMs: number;
   rateLimitPerSecond: number;
+  /** A live frame with no confirmation from its node for this long is reported stale. */
+  frameStaleAfterMs: number;
   build: string;
 };
 
@@ -27,6 +29,7 @@ export const defaultConfig = (over: Partial<Config> = {}): Config => ({
   nodeOfflineAfterS: 120,
   alertIntervalMs: 15000,
   rateLimitPerSecond: 50,
+  frameStaleAfterMs: 90_000,
   build: 'dev',
   ...over
 });

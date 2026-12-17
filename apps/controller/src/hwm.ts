@@ -10,6 +10,7 @@ import type { Ctx } from './context';
 import { commitSpec, deriveBridgeSpec, deriveNodeSpec, loadRuntime, type HoldDoc } from './derive';
 import { loadDesiredState, type FileSource, type LoadIssue } from './desired/loader';
 import { emitEvent } from './events';
+import { FrameStore } from './frames';
 import { Operations, OpError } from './operations';
 import { Sessions } from './sessions';
 import { Topology } from './topology';
@@ -21,12 +22,15 @@ export class Hwm {
   readonly sessions: Sessions;
   readonly ops: Operations;
   readonly bridgeActive = new Map<string, boolean>();
+  /** Live frames, in memory only. */
+  readonly frames: FrameStore;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
   private deriving: Promise<void> = Promise.resolve();
 
   constructor(readonly ctx: Ctx) {
     this.sessions = new Sessions(this);
     this.ops = new Operations(this);
+    this.frames = new FrameStore(ctx, { staleAfterMs: ctx.config.frameStaleAfterMs });
   }
 
   /** Load a revision of the authored layer. A revision that fails validation is rejected whole; the previous stays. */
@@ -46,6 +50,7 @@ export class Hwm {
     await kv.put({ _id: 'topology', generation, hash, revision });
     ctx.desired = res.state;
     ctx.topo = new Topology(res.state, generation);
+    this.frames.prune();
     // A small index for the ingest service, which does not read desired state itself.
     await ctx.store.collection<{ _id: string; walls: Record<string, string>; rooms: Record<string, string>; nodes: Record<string, string> }>('kv').put({
       _id: 'topology_index',

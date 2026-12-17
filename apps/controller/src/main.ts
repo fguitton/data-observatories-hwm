@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { exportPrivatePem, exportPublicPem, fingerprint, generateKeys, importPrivatePem, publicFromPrivate } from '@ove/spec-schema';
 import { openStore } from '@ove/store';
 import { serve } from './api/server';
-import { bootstrapAdmin, createController } from './app';
+import { bootstrapAdmin, createController, SmtpMailer } from './app';
 import { directorySource, gitSource, type FileSource } from './desired/loader';
 
 const env = process.env;
@@ -29,13 +29,15 @@ const privateKey = signingKey();
 const hwm = createController({
   store,
   privateKey,
+  mailer: env.HWM_SMTP_URL ? new SmtpMailer(store, env.HWM_SMTP_URL, env.HWM_MAIL_FROM ?? 'OVE-HWM <hwm@localhost>') : undefined,
   secrets: env.HWM_SECRETS ? JSON.parse(readFileSync(env.HWM_SECRETS, 'utf8')) : {},
   config: {
     dev,
     publicUrl: env.HWM_PUBLIC_URL ?? 'http://127.0.0.1:8080',
     consoleUrl: env.HWM_CONSOLE_URL ?? 'http://127.0.0.1:3000',
     clientCertHeader: env.HWM_CLIENT_CERT_HEADER ?? null,
-    build: env.HWM_BUILD ?? 'dev'
+    build: env.HWM_BUILD ?? 'dev',
+    ...(env.HWM_FRAME_STALE_AFTER_MS ? { frameStaleAfterMs: Number(env.HWM_FRAME_STALE_AFTER_MS) } : {})
   }
 });
 

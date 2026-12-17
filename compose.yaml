@@ -1,0 +1,30 @@
+# Services for development and tests: `docker compose up -d` (or `podman compose up -d`).
+#   MongoDB  mongodb://127.0.0.1:27017   (HWM_STORE, SIM_STORE, HWM_TEST_MONGO)
+#   Mailpit  smtp://127.0.0.1:1025       (HWM_SMTP_URL, SIM_SMTP_URL); inbox at http://127.0.0.1:8025
+name: ove-hwm
+
+services:
+  mongo:
+    image: docker.io/library/mongo:8
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mailpit:
+    image: docker.io/axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    environment:
+      MP_MAX_MESSAGES: "5000"
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+
+volumes:
+  mongo-data:

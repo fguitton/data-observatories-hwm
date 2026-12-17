@@ -75,6 +75,7 @@ export class Sessions {
       }
     };
 
+    let queue: Promise<void> = Promise.resolve();
     const onMessage = async (text: string) => {
       let raw: unknown;
       try {
@@ -131,8 +132,10 @@ export class Sessions {
     };
 
     return {
+      // One message at a time per connection: handling awaits the store, and a later message
+      // (the first one after auth, say) must not overtake an earlier one.
       message: (text) => {
-        onMessage(text).catch((e) => console.error('[sessions]', e));
+        queue = queue.then(() => onMessage(text)).catch((e) => console.error('[sessions]', e));
       },
       closed: () => {
         if (timer) clearInterval(timer);
@@ -170,6 +173,7 @@ export class Sessions {
     session.send({ type: 'welcome', server_time: iso(ctx.clock()), generation: null });
     if (hello.kind === 'node') {
       await onNodeConnection(ctx, hello.id, true);
+      this.hwm.frames.setConnected(hello.id, true);
       const spec = await this.hwm.nodeSpec(hello.id);
       if (spec) session.send({ type: 'node_spec', spec });
     } else {
@@ -185,7 +189,10 @@ export class Sessions {
     const map = s.kind === 'node' ? this.nodes : this.bridges;
     if (map.get(s.id) !== s) return; // replaced
     map.delete(s.id);
-    if (s.kind === 'node') await onNodeConnection(this.hwm.ctx, s.id, false);
+    if (s.kind === 'node') {
+      this.hwm.frames.setConnected(s.id, false);
+      await onNodeConnection(this.hwm.ctx, s.id, false);
+    }
     else {
       this.hwm.bridgeActive.delete(s.id);
       await onBridgeConnection(this.hwm.ctx, s.id, false);
@@ -222,6 +229,12 @@ export class Sessions {
         await emitEvent(ctx, { source: source as 'bridge', level: m.level, message: m.message, node, output, panel, site, time: m.time, producer: s.id });
         break;
       }
+      case 'frame':
+        if (s.kind === 'node') this.hwm.frames.put(s.id, m);
+        break;
+      case 'frame_unchanged':
+        if (s.kind === 'node') this.hwm.frames.confirm(s.id, m.output, m.checked_at);
+        break;
       case 'pong':
       case 'hello':
       case 'auth':

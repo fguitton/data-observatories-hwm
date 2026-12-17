@@ -11,10 +11,14 @@
     "@ove/facility-api": "workspace:*",
     "@ove/spec-schema": "workspace:*",
     "@ove/store": "workspace:*",
+    "nodemailer": "^10.6.7",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
   }
 }

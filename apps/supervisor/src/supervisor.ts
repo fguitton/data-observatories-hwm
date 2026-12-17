@@ -8,6 +8,7 @@ import {
   type ControllerMessage, type FieldAck, type StepResult, type TelemetryBatch, type TelemetryRecord
 } from '@ove/spec-schema';
 import { TelemetryBuffer } from './buffer';
+import { FrameWatcher, type FrameOptions } from './frames';
 import type { Platform, RawRecord } from './platform/types';
 
 export const SUPERVISOR_VERSION = '0.1.0';
@@ -27,6 +28,8 @@ export type SupervisorOptions = {
   stateDir: string;
   observeIntervalMs?: number;
   shipIntervalMs?: number;
+  /** Live frames (frames.ts); false turns them off. */
+  frames?: FrameOptions | false;
   bootId?: string;
   now?: () => Date;
 };
@@ -50,6 +53,8 @@ export class Supervisor {
   private applying: Promise<void> = Promise.resolve();
   enrolled = true;
   private stopped = false;
+  private frames: FrameWatcher | null;
+  private framing = false;
 
   constructor(private o: SupervisorOptions) {
     mkdirSync(o.stateDir, { recursive: true });
@@ -67,10 +72,14 @@ export class Supervisor {
       cachedGeneration: () => this.spec?.generation ?? null,
       onMessage: (m) => this.onMessage(m),
       onConnected: (c) => {
-        if (c) void this.report();
+        if (!c) return;
+        // the controller may have restarted and lost its frames: send every output's picture again
+        this.frames?.reset();
+        void this.report();
       }
     });
     o.platform.onRecord((r) => this.record(r));
+    this.frames = o.frames === false ? null : new FrameWatcher(o.frames);
   }
 
   private now() {
@@ -99,6 +108,38 @@ export class Supervisor {
     this.client.start();
     this.timers.push(setInterval(() => void this.report(), this.o.observeIntervalMs ?? 10000));
     this.timers.push(setInterval(() => void this.ship(), this.o.shipIntervalMs ?? 5000));
+    if (this.frames) this.timers.push(setInterval(() => void this.captureFrames(), this.frames.opts.intervalMs));
+  }
+
+  /**
+   * Captures every enabled output and sends a frame when it changed enough since the last one sent, or a short
+   * confirmation when it has not for a while. Nothing is captured while the session is down; on reconnect every
+   * output is sent again. One pass at a time: a slow capture delays the next pass instead of piling up.
+   */
+  async captureFrames() {
+    const w = this.frames;
+    if (!w || this.framing || this.stopped || !this.spec || !this.client.connected) return;
+    this.framing = true;
+    try {
+      for (const o of this.spec.outputs) {
+        if (this.stopped || !this.client.connected) return;
+        if (!o.enabled) {
+          w.forget(o.output);
+          continue;
+        }
+        let f;
+        try {
+          f = await this.o.platform.frame(o, w.opts.maxW, w.opts.maxH);
+        } catch {
+          continue; // nothing on screen to capture; the controller marks the frame stale
+        }
+        const d = w.decide(o.output, f.thumb, this.now().getTime());
+        if (d.action === 'send') this.client.send({ type: 'frame', output: o.output, taken_at: this.iso(), mime: f.mime, width: f.width, height: f.height, data: f.data, change: d.change });
+        else if (d.action === 'confirm') this.client.send({ type: 'frame_unchanged', output: o.output, checked_at: this.iso() });
+      }
+    } finally {
+      this.framing = false;
+    }
   }
 
   stop() {

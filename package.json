@@ -2,13 +2,23 @@
   "name": "ove-hwm",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*", "tooling/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tooling/*"
+  ],
   "scripts": {
     "build": "turbo run build",
     "test": "bun test",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "oxlint .",
-    "format": "oxfmt ."
+    "format": "oxfmt .",
+    "services:up": "docker compose up -d --wait",
+    "services:down": "docker compose down",
+    "sim": "SIM_PORT=8080 SIM_STORE=mongodb://127.0.0.1:27017/ove_hwm_sim SIM_SMTP_URL=smtp://127.0.0.1:1025 bun tooling/sim/src/main.ts",
+    "test:services": "HWM_TEST_MONGO=mongodb://127.0.0.1:27017 HWM_TEST_SMTP=smtp://127.0.0.1:1025 HWM_TEST_MAILPIT=http://127.0.0.1:8025 bun test packages apps/controller apps/ingest apps/supervisor apps/bridge apps/legacy-adapter tooling",
+    "sim:chrome": "SIM_CHROME=1 SIM_PORT=8080 SIM_STORE=mongodb://127.0.0.1:27017/ove_hwm_sim SIM_SMTP_URL=smtp://127.0.0.1:1025 bun tooling/sim/src/main.ts",
+    "test:chrome": "HWM_TEST_CHROME=1 bun test tooling/sim/test/chrome.test.ts"
   },
   "engines": {
     "bun": ">=1.4.0"

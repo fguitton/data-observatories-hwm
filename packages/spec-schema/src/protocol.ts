@@ -86,6 +86,19 @@ export const DeviceMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('observed_bridge'), observed: BridgeObserved }),
   z.object({ type: z.literal('op_update'), op_id: z.string(), done: z.boolean(), steps: z.array(StepResult), result: z.record(z.string(), z.unknown()).nullable().optional(), error: z.object({ code: z.string(), message: z.string() }).nullable().optional() }),
   z.object({ type: z.literal('event'), source: z.string(), level: Level, message: z.string().max(8192), output: Id.nullable().optional(), panel: Id.nullable().optional(), node: Id.nullable().optional(), time: Time }),
+  // Live frames: a new image of one output when it changed enough, or a confirmation that it has not.
+  z.object({
+    type: z.literal('frame'),
+    output: Id,
+    taken_at: Time,
+    mime: z.enum(['image/jpeg', 'image/webp', 'image/png']),
+    width: z.int().min(1).max(960),
+    height: z.int().min(1).max(540),
+    /** base64; 960×540 JPEG stays well under this */
+    data: z.string().max(700_000),
+    change: z.number().min(0).max(1)
+  }),
+  z.object({ type: z.literal('frame_unchanged'), output: Id, checked_at: Time }),
   z.object({ type: z.literal('pong'), t: z.number() })
 ]);
 export type DeviceMessage = z.infer<typeof DeviceMessage>;

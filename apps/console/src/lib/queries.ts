@@ -5,6 +5,7 @@ import {
   Client,
   Connection,
   Event,
+  Frame,
   Grant,
   Hold,
   Me,
@@ -83,3 +84,14 @@ export const peopleAllQuery = queryOptions({ queryKey: ['people', 'all'], queryF
 export const grantsQuery = queryOptions({ queryKey: ['grants'], queryFn: () => getAll('/grants', Grant) });
 export const clientsQuery = queryOptions({ queryKey: ['clients'], queryFn: () => getAll('/clients', Client) });
 export const connectionsQuery = queryOptions({ queryKey: ['connections'], queryFn: () => getAll('/connections', Connection) });
+
+/** Live frames of a wall's outputs (metadata; images are fetched by URL). Kept current by the state stream. */
+export const framesQuery = (wall: string) =>
+  queryOptions({
+    queryKey: ['frames', wall],
+    queryFn: ({ signal }) => get('/frames', z.object({ items: z.array(Frame) }), { wall }, signal),
+    staleTime: 60_000
+  });
+
+/** Image URL of an output's frame; `version` makes a new image a new URL, so the browser never shows an old one. */
+export const frameImageUrl = (output: string, version: number) => `/api/v1/frames/${encodeURIComponent(output)}/image?v=${version}`;

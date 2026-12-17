@@ -1,0 +1,37 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sim",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": [
+        "tooling/sim/src/main.ts"
+      ],
+      "env": {
+        "SIM_PORT": "8080",
+        "SIM_STORE": "mongodb://127.0.0.1:27017/ove_hwm_sim",
+        "SIM_SMTP_URL": "smtp://127.0.0.1:1025",
+        "SIM_CHROME": "1"
+      },
+      "port": 8080
+    },
+    {
+      "name": "console",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": [
+        "--cwd=apps/console",
+        "run",
+        "dev"
+      ],
+      "env": {
+        "HWM_API": "http://127.0.0.1:8080"
+      },
+      "port": 3000
+    },
+    {
+      "name": "mailpit",
+      "url": "http://localhost:8025",
+      "port": 8025
+    }
+  ]
+}

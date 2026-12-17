@@ -1,6 +1,7 @@
 // A virtual node for CI and the simulated site: outputs, a test page that logs, throws and crashes on cue.
 import type { z } from 'zod';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
+import { encodePng, pngThumb, type FrameImage } from '../frames';
 import type { HostMetrics, Platform, RawRecord } from './types';
 
 type OutputSim = { connector: string; present: boolean; mode: string | null; url: string | null; running: boolean; loaded: boolean; crashes: number[]; last_error: string | null; blanked: boolean; identifyUntil: number; loadTimer?: ReturnType<typeof setTimeout> };
@@ -156,6 +157,26 @@ export class SimPlatform implements Platform {
     if (!s.running) throw new Error('nothing on screen');
     return { mime: 'image/png', data: PNG, width: maxW, height: maxH };
   }
+  /**
+   * A flat tile standing for what the output shows: a colour from its URL, black when nothing is shown or blanked,
+   * white while identifying. Tests change `frameTint` to make the picture change.
+   */
+  async frame(o: NodeSpecOutput, maxW: number, maxH: number): Promise<FrameImage> {
+    const s = this.get(o);
+    const w = Math.min(96, maxW);
+    const h = Math.round((w * 9) / 16);
+    let rgb: [number, number, number] = [0, 0, 0];
+    if (Date.now() < s.identifyUntil) rgb = [255, 255, 255];
+    else if (s.running && s.loaded && !s.blanked && s.url) {
+      const hue = (Bun.hash.crc32(s.url + this.frameTint) >>> 0) % 360;
+      const f = (n: number) => Math.round(255 * (0.45 - 0.35 * Math.max(-1, Math.min(Math.min((n + hue / 30) % 12 - 3, 9 - ((n + hue / 30) % 12)), 1))));
+      rgb = [f(0), f(8), f(4)];
+    }
+    const png = encodePng(w, h, (x, y) => (x < 2 || y < 2 || x >= w - 2 || y >= h - 2 ? [rgb[0] / 2, rgb[1] / 2, rgb[2] / 2].map(Math.round) as [number, number, number] : rgb));
+    return { mime: 'image/png', data: Buffer.from(png).toString('base64'), width: w, height: h, thumb: pngThumb(png) };
+  }
+  /** Changes every simulated picture (tests of change detection). */
+  frameTint = '';
   async reboot() {
     this.events.push('reboot');
     for (const s of this.outs.values()) {

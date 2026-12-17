@@ -56,10 +56,12 @@ const INDEXES: Record<string, { key: Record<string, 1 | -1>; ttl?: boolean }[]> 
 
 export class MongoStore implements Store {
   private constructor(private client: MongoClient, private db: Db) {}
-  static async connect(url: string, dbName = 'ove_hwm'): Promise<MongoStore> {
+  /** The database is `dbName`, else the one named in the URL's path, else `ove_hwm`. */
+  static async connect(url: string, dbName?: string): Promise<MongoStore> {
     const client = new MongoClient(url);
     await client.connect();
-    const store = new MongoStore(client, client.db(dbName));
+    const fromUrl = /^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]+)/.exec(url)?.[1];
+    const store = new MongoStore(client, client.db(dbName ?? (fromUrl ? decodeURIComponent(fromUrl) : 'ove_hwm')));
     await store.ensureIndexes();
     return store;
   }
@@ -70,6 +72,11 @@ export class MongoStore implements Store {
   }
   collection<T extends Doc>(name: string): Collection<T> {
     return new MongoCollection<T>(this.db, name);
+  }
+  /** Drops every collection; used by the simulated site to start clean. */
+  async dropDatabase() {
+    await this.db.dropDatabase();
+    await this.ensureIndexes();
   }
   async close() {
     await this.client.close();

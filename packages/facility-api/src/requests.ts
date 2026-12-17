@@ -4,6 +4,7 @@ import { Id, Time } from './common';
 import { ClientScope, Role, Scope } from './people';
 import { BridgeState, NodeState, OutputState, PanelState, WallSummary } from './state';
 import { Operation } from './operations';
+import { Frame } from './frames';
 
 export const PersonRequest = z.object({
   id: Id,
@@ -48,7 +49,9 @@ export const StateStreamEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('panel'), data: PanelState }),
   z.object({ type: z.literal('bridge'), data: BridgeState }),
   z.object({ type: z.literal('wall_summary'), data: WallSummary }),
-  z.object({ type: z.literal('operation'), data: Operation })
+  z.object({ type: z.literal('operation'), data: Operation }),
+  /** A new image, or a confirmation that the screen is unchanged (same `version`, later `checked_at`). Fetch the image only when `version` changed. */
+  z.object({ type: z.literal('frame'), data: Frame })
 ]);
 
 export const ScheduleQuery = z.object({ room: Id.optional(), from: Time.optional(), to: Time.optional() });

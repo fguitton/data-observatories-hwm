@@ -1,4 +1,4 @@
-import { BridgeState, NodeState, Operation, OutputState, PanelState, type StateSnapshot, type Wall, WallSummary } from '@ove/facility-api';
+import { BridgeState, Frame, NodeState, Operation, OutputState, PanelState, type StateSnapshot, type Wall, WallSummary } from '@ove/facility-api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { allowedKinds, canHold, type Kind } from '~/lib/access';
 import { formatDuration, formatTime, num, oldest, show } from '~/lib/format';
 import { useEventStream } from '~/lib/hooks';
 import type { OperationDraft, OperationT } from '~/lib/operations';
-import { allowedQuery, eventsPage, operationQuery, panelQuery, roomQuery, stateQuery, wallQuery } from '~/lib/queries';
+import { allowedQuery, eventsPage, frameImageUrl, framesQuery, operationQuery, panelQuery, roomQuery, stateQuery, wallQuery } from '~/lib/queries';
 import { applyStateEvent, attentionFor, driftRows, moveSelection, parsePos, positionStatus, type StateEvent } from '~/lib/wall';
 
 export const Route = createFileRoute('/_app/walls/$wallId')({
@@ -21,6 +21,7 @@ export const Route = createFileRoute('/_app/walls/$wallId')({
 
 type Snapshot = z.infer<typeof StateSnapshot>;
 type WallT = z.infer<typeof Wall>;
+type FrameT = z.infer<typeof Frame>;
 
 const STREAM_SCHEMAS = { output: OutputState, node: NodeState, panel: PanelState, bridge: BridgeState, wall_summary: WallSummary } as const;
 
@@ -37,6 +38,11 @@ function useWallState(wallId: string) {
         qc.setQueryData(key, (s) => (s ? applyStateEvent(s, { type, data: parsed.data } as StateEvent) : s));
       };
     }
+    h.frame = (d) => {
+      const parsed = Frame.safeParse(d);
+      if (!parsed.success || parsed.data.wall !== wallId) return;
+      qc.setQueryData(framesQuery(wallId).queryKey, (old) => (old ? { items: [...old.items.filter((f) => f.output !== parsed.data.output), parsed.data] } : old));
+    };
     h.operation = (d) => {
       const parsed = Operation.safeParse(d);
       if (parsed.success) qc.setQueryData(operationQuery(parsed.data.id).queryKey, parsed.data);
@@ -45,6 +51,7 @@ function useWallState(wallId: string) {
   }, [qc, wallId]);
   const status = useEventStream(`/api/v1/state/stream?wall=${encodeURIComponent(wallId)}`, handlers, () => {
     void qc.invalidateQueries({ queryKey: key });
+    void qc.invalidateQueries({ queryKey: framesQuery(wallId).queryKey });
   });
   return { ...q, streamStatus: status };
 }
@@ -56,6 +63,9 @@ function WallPage() {
   const wall = useQuery(wallQuery(wallId));
   const room = useQuery({ ...roomQuery(wall.data?.room ?? '-'), enabled: !!wall.data });
   const state = useWallState(wallId);
+  const framesQ = useQuery(framesQuery(wallId));
+  const frames = useMemo(() => new Map((framesQ.data?.items ?? []).map((f) => [f.output, f])), [framesQ.data]);
+  const [showScreens, setShowScreens] = useState(true);
   const allowed = useQuery(allowedQuery({ wall: wallId }));
   const [intent, setIntent] = useState<OperationIntent | null>(null);
 
@@ -130,15 +140,21 @@ function WallPage() {
           ) : (
             <>
               {state.error && <ErrorState error={state.error} title="Could not refresh; showing the last state." onRetry={() => state.refetch()} />}
-              <WallGrid wall={w} state={state.data!} selected={selected} onSelect={select} />
+              <label className="inline-flex items-center gap-2 text-s mb-2">
+                <input type="checkbox" checked={showScreens} onChange={(e) => setShowScreens(e.target.checked)} /> Show what each screen shows
+              </label>
+              <WallGrid wall={w} state={state.data!} selected={selected} onSelect={select} frames={showScreens ? frames : null} />
               <Legend />
-              <div className="note">No previews here. The console shows facility state only; Vizzy Operations adds content, previews and launch context.</div>
+              <div className="note">
+                Screens are live frames from the nodes: a new picture when a screen changes, a confirmation at least every 30 s while it does not. Greyed screens have not been confirmed recently or their node is not connected.
+              </div>
               <DriftTable state={state.data!} />
             </>
           )}
         </div>
         <PositionDetail
           wall={w}
+          frames={frames}
           state={state.data}
           selected={selected}
           kindsFor={(targetIds) => allowedKinds(allowed.data, [...targetIds, ...ids])}
@@ -174,7 +190,7 @@ function findFirstProblem(w: WallT, state: Snapshot) {
   return null;
 }
 
-function WallGrid({ wall, state, selected, onSelect }: { wall: WallT; state: Snapshot; selected: { c: number; r: number }; onSelect: (c: number, r: number) => void }) {
+function WallGrid({ wall, state, selected, onSelect, frames }: { wall: WallT; state: Snapshot; selected: { c: number; r: number }; onSelect: (c: number, r: number) => void; frames: Map<string, FrameT> | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const byKey = new Map(wall.positions.map((p) => [`${p.c}:${p.r}`, p]));
   const onKey = (e: KeyboardEvent) => {
@@ -198,19 +214,21 @@ function WallGrid({ wall, state, selected, onSelect }: { wall: WallT; state: Sna
         continue;
       }
       const s = statusOf(wall, state, p);
+      const f = p.output ? frames?.get(p.output) : undefined;
       cells.push(
         <button
           key={`${c}:${r}`}
           type="button"
           data-pos={`${c}:${r}`}
-          className={`cell ${s.tone}`}
+          className={`cell ${s.tone}${f ? ' has-frame' : ''}${f?.stale ? ' frame-stale' : ''}`}
           aria-pressed={isSel}
           tabIndex={isSel ? 0 : -1}
           aria-label={`Column ${c}, row ${r}: ${s.label}`}
           title={`${c},${r} · ${s.label}`}
           onClick={() => onSelect(c, r)}
         >
-          <span aria-hidden="true">
+          {f && <img className="frame-img" src={frameImageUrl(f.output, f.version)} alt="" draggable={false} />}
+          <span aria-hidden="true" className={f ? 'frame-label' : undefined}>
             {c},{r}
             {s.tone !== 'ok' && s.short ? (
               <>
@@ -234,6 +252,18 @@ function WallGrid({ wall, state, selected, onSelect }: { wall: WallT; state: Sna
     >
       {cells}
     </div>
+  );
+}
+
+function FrameView({ frame }: { frame: FrameT }) {
+  return (
+    <figure className="m-0 mt-3">
+      <img className={`w-full rounded-[2px] border border-[var(--line)]${frame.stale ? ' frame-stale' : ''}`} src={frameImageUrl(frame.output, frame.version)} alt={`What ${frame.output} shows`} style={{ aspectRatio: '16 / 9', objectFit: 'cover' }} />
+      <figcaption className="text-s text-[var(--text-2)] mt-1">
+        Taken {formatTime(frame.taken_at)} · checked <Age at={frame.checked_at} />
+        {frame.stale ? ' · stale: not confirmed recently or node not connected' : ''}
+      </figcaption>
+    </figure>
   );
 }
 
@@ -299,6 +329,7 @@ function DriftTable({ state }: { state: Snapshot }) {
 
 function PositionDetail({
   wall,
+  frames,
   state,
   selected,
   kindsFor,
@@ -306,6 +337,7 @@ function PositionDetail({
   onAction
 }: {
   wall: WallT;
+  frames: Map<string, FrameT>;
   state: Snapshot | undefined;
   selected: { c: number; r: number };
   kindsFor: (ids: (string | null | undefined)[]) => Set<Kind>;
@@ -360,6 +392,7 @@ function PositionDetail({
         {s.glyph && <span aria-hidden="true">{s.glyph} </span>}
         {s.label}
       </p>
+      {p.output && frames.get(p.output) && <FrameView frame={frames.get(p.output)!} />}
       {legacy && <div className="banner warn">Legacy node: limited diagnostics. No crash or console data from this node.</div>}
       {b && !b.loaded && <div className="banner err">Page not loaded{b.last_error ? `: ${b.last_error}` : '.'}</div>}
       {panelHot && (

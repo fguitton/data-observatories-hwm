@@ -1,4 +1,4 @@
-export { createController, bootstrapAdmin, OutboxMailer } from './app';
+export { createController, bootstrapAdmin, OutboxMailer, SmtpMailer } from './app';
 export { createApi, serve } from './api/server';
 export { Hwm } from './hwm';
 export { directorySource, gitSource, loadDesiredState, crossCheck, type FileSource, type LoadIssue } from './desired/loader';

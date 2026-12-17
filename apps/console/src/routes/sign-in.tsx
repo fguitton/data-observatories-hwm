@@ -40,7 +40,10 @@ function SignIn() {
     onSuccess: (me) => {
       qc.setQueryData(meQuery.queryKey, me);
       void qc.invalidateQueries({ queryKey: ['allowed'] });
-      router.history.push(safeRedirect(redirect));
+      const to = safeRedirect(redirect);
+      // /oauth/* is the controller's (proxied), not a console route: load it as a page.
+      if (to.startsWith('/oauth/')) window.location.assign(to);
+      else router.history.push(to);
     }
   });
 

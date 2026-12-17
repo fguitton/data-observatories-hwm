@@ -7,6 +7,7 @@ export * from './operations';
 export * from './events';
 export * from './people';
 export * from './requests';
+export * from './frames';
 
 /** Route table: method, path, request and response schema names. The controller and the generated client both read it. */
 export const routes = {
@@ -20,8 +21,10 @@ export const routes = {
   panel:            { method: 'GET',    path: '/panels/{id}',           res: 'Panel' },
   topologyVersion:  { method: 'GET',    path: '/topology/version',      res: '{ generation: int }' },
   state:            { method: 'GET',    path: '/state',                 res: 'StateSnapshot' },
-  stateStream:      { method: 'GET',    path: '/state/stream',          res: 'SSE<OutputState|NodeState|PanelState|BridgeState|WallSummary|Operation>' },
+  stateStream:      { method: 'GET',    path: '/state/stream',          res: 'SSE<OutputState|NodeState|PanelState|BridgeState|WallSummary|Operation|Frame>' },
   series:           { method: 'GET',    path: '/series',                res: 'Series' },
+  frames:           { method: 'GET',    path: '/frames',                res: '{ items: Frame[] }' },
+  frameImage:       { method: 'GET',    path: '/frames/{output}/image', res: 'image (ETag = version; If-None-Match → 304)' },
   schedule:         { method: 'GET',    path: '/schedule',              res: 'Transition[]' },
   holds:            { method: 'GET',    path: '/holds',                 res: 'Hold[]' },
   createHold:       { method: 'POST',   path: '/holds',                 req: 'HoldRequest', res: 'Hold' },

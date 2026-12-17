@@ -1,7 +1,7 @@
 # OVE-HWM
 
 Hardware management for the Data Observatory's video walls: nodes, panels, projectors and the rooms they sit in.
-It replaces the hardware side of [next-ove](https://github.com/dsi-icl/next-ove). The design is in [docs/spec](docs/spec/README.md).
+It replaces the hardware side of [next-ove](https://github.com/dsi-icl/next-ove). The design is in [docs/spec](docs/spec/README.md); live frames, which the spec does not cover, are in [docs/live-frames.md](docs/live-frames.md).
 
 This repository holds the software foundation. Everything runs and is tested without hardware, against simulated panels, nodes and legacy clients.
 
@@ -15,7 +15,7 @@ This repository holds the software foundation. Everything runs and is tested wit
 | `packages/drivers` | Panel drivers (Samsung MDC, PJLink, Wake-on-LAN) and their simulators |
 | `apps/controller` | Loads desired state from Git, derives and signs specs, runs operations, access, auth, alerts, the API and device sessions |
 | `apps/ingest` | Receives signed telemetry batches and stamps them with wall positions |
-| `apps/supervisor` | Runs on each node: applies its spec, drives the browsers, sends telemetry |
+| `apps/supervisor` | Runs on each node: applies its spec, drives the browsers, sends telemetry and live frames |
 | `apps/bridge` | Runs on site: panels, the room schedule, node admission, a mux for node sessions |
 | `apps/legacy-adapter` | Hosted by the bridge, manages `management: legacy` nodes through the old client's routes |
 | `apps/console` | The web console (TanStack Start) |
@@ -25,40 +25,81 @@ This repository holds the software foundation. Everything runs and is tested wit
 
 ## Running it
 
-Requires Bun 1.4 or later. MongoDB 8 is optional for development.
+Requires Bun 1.4 or later, and Docker or Podman with Compose for the services.
 
 ```bash
 bun install
 ```
 
-Start a simulated site (controller, ingest, a bridge, nodes, panels) with an in-memory store:
+Start MongoDB and Mailpit from [compose.yaml](compose.yaml):
 
 ```bash
-bun tooling/sim/src/main.ts
+bun run services:up
 ```
 
-It prints the controller's address and the admin email. In this mode the sign-in code is returned by `/auth/email/start`. To use the console against it:
+| Service | Address | Used by |
+| --- | --- | --- |
+| MongoDB | `mongodb://127.0.0.1:27017` | `HWM_STORE`, `SIM_STORE`, `HWM_TEST_MONGO` |
+| Mailpit SMTP | `smtp://127.0.0.1:1025` | `HWM_SMTP_URL`, `SIM_SMTP_URL`, `HWM_TEST_SMTP` |
+| Mailpit inbox | http://localhost:8025 | reading the mail the controller sends |
+
+Start a simulated site (controller, ingest, a bridge, nodes, panels, a projector) on port 8080, using both services:
 
 ```bash
-HWM_API=http://127.0.0.1:<port> bun --cwd apps/console run dev
+bun run sim
 ```
 
-The controller on its own, in dev mode, loads the spec's example desired state. That example contains placeholder fingerprints, so it is refused until you replace them.
+Then the console, in another terminal:
+
+```bash
+HWM_API=http://127.0.0.1:8080 bun --cwd=apps/console run dev
+```
+
+Open http://localhost:3000 and sign in as `admin@sim.example`. A wall's page draws its grid with what each screen shows (live frames; see [docs/live-frames.md](docs/live-frames.md)). The code arrives in Mailpit; in development mode the sign-in page also shows it. The sim empties its database (`ove_hwm_sim`) at every start, so a restart signs everyone out. Without `SIM_STORE` and `SIM_SMTP_URL` it runs in memory with no services at all.
+
+### What the simulated site is
+
+Every device runs in the same process. The panels and projector are protocol simulators on local TCP ports, and the legacy node is a stand-in for the old client. The node supervisors run the real supervisor code on one of two platforms:
+
+- **Virtual** (default, `apps/supervisor/src/platform/sim.ts`): pretends to drive displays and browsers. No windows open; the tests use it.
+- **Chrome** (`SIM_CHROME=1`, `apps/supervisor/src/platform/desktop.ts`): one real Chrome window per output, driven over the DevTools pipe by the same code as the Linux node. Windows are tiled by wall position at a fifth of their size (`SIM_CHROME_SCALE`), and show a stand-in wall page served on port 8090 that logs to the console, so telemetry, identify, blank, reload and capture all work. It defaults to 2 nodes × 2 outputs (`SIM_NODES`, `SIM_OUTPUTS`). `SIM_CHROME` can also be the path to a Chrome or Chromium executable.
+
+```bash
+bun run sim:chrome
+```
+
+Closing the sim (Ctrl-C) closes the windows. The Linux platform (`platform/linux.ts`) is the one a real node uses: kiosk Chromium on DRM connectors under a Wayland compositor. It needs a Linux node and has not been run on hardware.
+
+### The controller on its own
+
+In dev mode it loads the spec's example desired state. That example contains placeholder fingerprints, so it is refused until you replace them.
 
 ```bash
 HWM_DEV=1 bun apps/controller/src/main.ts
 ```
 
-Main settings: `HWM_STORE` (`mongodb://…` or `memory:`), `HWM_SIGNING_KEY` (Ed25519 PEM), `HWM_DESIRED_GIT` with `HWM_DESIRED_REF` (signed commits required unless `HWM_REQUIRE_SIGNED=0`), `HWM_DESIRED_STATE` (a directory instead of Git), `HWM_SECRETS` (JSON of `secret_ref` values), `HWM_CLIENT_CERT_HEADER`, `HWM_PUBLIC_URL`, `HWM_CONSOLE_URL`, `HWM_BOOTSTRAP_ADMIN`.
+Main settings: `HWM_STORE` (`mongodb://…`, with the database in the path, or `memory:`), `HWM_SIGNING_KEY` (Ed25519 PEM), `HWM_DESIRED_GIT` with `HWM_DESIRED_REF` (signed commits required unless `HWM_REQUIRE_SIGNED=0`), `HWM_DESIRED_STATE` (a directory instead of Git), `HWM_SECRETS` (JSON of `secret_ref` values), `HWM_SMTP_URL` and `HWM_MAIL_FROM`, `HWM_FRAME_STALE_AFTER_MS`, `HWM_CLIENT_CERT_HEADER`, `HWM_PUBLIC_URL`, `HWM_CONSOLE_URL`, `HWM_BOOTSTRAP_ADMIN`.
 
 ## Checks
+
+```bash
+bun run test:services
+```
+
+That runs every test, including the ones that need MongoDB and Mailpit. Without the services, the same tests run with those skipped:
 
 ```bash
 bun test packages apps/controller apps/ingest apps/supervisor apps/bridge apps/legacy-adapter tooling
 ```
 
+The Chrome-mode test opens real windows, so it runs only on request:
+
 ```bash
-bun --cwd apps/console test
+bun run test:chrome
+```
+
+```bash
+bun --cwd=apps/console test
 ```
 
 ```bash
@@ -69,11 +110,10 @@ bun run typecheck
 bun run lint
 ```
 
-The store tests also run against MongoDB when `HWM_TEST_MONGO` holds a connection string.
-
 ## Deviations from the spec
 
-- **Sign-in.** People sign in with an emailed code, implemented here rather than with better-auth. There is no second factor and no recovery account yet. Email goes to an outbox in the store; there is no SMTP sender.
+- **Live frames.** Nodes send a picture of each output when it changes, and the controller keeps the latest in memory and serves it (`GET /api/v1/frames`). The spec has no screen previews; next-ove had them, and only the nodes can take them. See [docs/live-frames.md](docs/live-frames.md).
+- **Sign-in.** People sign in with an emailed code, implemented here rather than with better-auth. There is no second factor and no recovery account yet. Mail goes through SMTP when `HWM_SMTP_URL` is set, and a copy with its delivery result is kept in the store's outbox.
 - **Client certificates.** API clients are identified by a certificate subject that a trusted proxy puts in a header (`HWM_CLIENT_CERT_HEADER`). The controller does not terminate mTLS itself.
 - **Bridge mux.** Node sessions pass through the bridge without their own end-to-end TLS. Specs and operations are signed, so the bridge can read node frames but cannot forge them.
 - **Bridge pairs.** Both bridges of a pair would drive panels. There is no lease between them yet.
@@ -82,6 +122,6 @@ The store tests also run against MongoDB when `HWM_TEST_MONGO` holds a connectio
 
 ## Not verified on hardware
 
-- The Linux node platform (`apps/supervisor/src/platform/linux.ts`): DRM connectors, browser launch, CDP, journal following.
+- The Linux node platform (`apps/supervisor/src/platform/linux.ts`): DRM connectors, browser launch, CDP, journal following, and frame capture with `grim`.
 - The MDC and PJLink drivers, beyond their simulators.
 - Wake-on-LAN, and reachability through `ping`, on the site network.
