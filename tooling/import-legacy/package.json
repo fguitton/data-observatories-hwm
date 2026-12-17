@@ -1,0 +1,11 @@
+{
+  "name": "@ove/import-legacy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One-off importer: ove-bridge config.json to draft desired-state YAML",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "bin": { "ove-import-legacy": "./src/cli.ts" },
+  "scripts": { "test": "bun test" },
+  "dependencies": { "@ove/spec-schema": "workspace:*", "yaml": "^2.9.1", "zod": "^4.6.7" }
+}

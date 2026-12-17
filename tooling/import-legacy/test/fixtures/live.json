@@ -1,0 +1,27 @@
+{
+  "dev-01": [
+    {
+      "displayId": 0,
+      "url": "https://vizzy.example/wall/?w=observatory&c=1&r=1"
+    },
+    {
+      "displayId": 1,
+      "url": "https://vizzy.example/wall/?w=observatory&c=2&r=1"
+    }
+  ],
+  "dev-02": [
+    "https://vizzy.example/wall/?w=observatory&c=3&r=1"
+  ],
+  "dev-03": {
+    "7": {
+      "displayId": 0,
+      "url": "https://vizzy.example/wall/?w=observatory&c=1&r=2"
+    }
+  },
+  "Dev_Node 04": [
+    {
+      "displayId": 0,
+      "url": "https://example.org/dashboard"
+    }
+  ]
+}
