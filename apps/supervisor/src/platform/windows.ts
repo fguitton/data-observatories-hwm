@@ -4,14 +4,16 @@
 // shows with a GDI copy, taken by a PowerShell helper (windows-host.ts). NOT verified on Windows: see docs/windows-node.md.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statfsSync } from 'node:fs';
-import { cpus, freemem, totalmem, uptime } from 'node:os';
+import { cpus, freemem, hostname, networkInterfaces, release, totalmem, uptime } from 'node:os';
 import { join } from 'node:path';
 import type { z } from 'zod';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import type { CdpPipe } from './cdp';
-import { LinuxPlatform } from './linux';
+import type { MachineFacts } from '@ove/facility-api';
+import { parseEdid } from './edid';
+import { LinuxPlatform, notEnrolledPage } from './linux';
 import { decodePng, downscale, encodeJpeg, type Raster } from '../frames';
-import type { HostMetrics } from './types';
+import type { HostMetrics, NotEnrolledInfo } from './types';
 import { bgrToRaster, PowerShellHost, type WindowsHost } from './windows-host';
 import { identifyMonitors, resolveConnector, type Monitor } from './windows-monitors';
 
@@ -32,6 +34,8 @@ export type WindowsPlatformOptions = {
   /** `screen` (default): a GDI copy of the monitor. `page`: the browser's own screenshot of its page. */
   capture?: 'screen' | 'page';
   imageVersion?: string;
+  /** Maker and model, as Win32_ComputerSystem gives them, for enrolment. */
+  model?: string | null;
   /** For tests: the machine, and how commands are run. */
   host?: WindowsHost;
   run?: Run;
@@ -199,13 +203,35 @@ export class WindowsPlatform extends LinuxPlatform {
     }
   }
 
-  override async showNotEnrolled(info: { serial: string; mac: string; fingerprint: string }) {
+  /** What enrolment shows about this machine: from the last enumeration, so it costs nothing to call. */
+  override facts(): MachineFacts {
+    const macs = [...new Set(Object.values(networkInterfaces()).flatMap((a) => (a ?? []).filter((x) => !x.internal && x.mac !== '00:00:00:00:00:00').map((x) => x.mac)))];
+    const monitors = this.monitors
+      .filter((m) => m.names.length)
+      .map((m) => {
+        const raw = m.edid?.edid ? parseEdid(Buffer.from(m.edid.edid, 'base64')) : null;
+        const wmi = m.edid ? { make: m.edid.manufacturer || null, model: m.edid.name || null, serial: m.edid.serial && !/^0+$/.test(m.edid.serial) ? m.edid.serial : null } : null;
+        // the refresh rate is not read; 60 Hz is assumed, as on Linux
+        return { connector: m.names[0]!.slice(0, 32), mode: `${m.width}x${m.height}@60`, bounds: { x: m.x, y: m.y, w: m.width, h: m.height }, edid: raw ?? wmi };
+      });
+    return {
+      hostname: hostname(),
+      serial: this.serial === 'unknown' || !this.serial ? null : this.serial,
+      macs: (macs.length ? macs : this.mac !== '00:00:00:00:00:00' ? [this.mac] : []).slice(0, 16),
+      model: this.w.model?.trim() || null,
+      os: `Windows ${release()}`,
+      monitors: monitors.slice(0, 16)
+    };
+  }
+
+  /** The enrolment code on every screen, one browser per monitor under its first name. */
+  override async showNotEnrolled(info: NotEnrolledInfo) {
     await this.refresh();
-    const first = this.monitors[0];
-    if (!first) return;
-    const html = `<!doctype html><meta charset=utf-8><body style="margin:0;display:grid;place-items:center;height:100vh;background:#111;color:#eee;font:2.4vh system-ui"><div><h1>Not enrolled</h1><p>Serial <b>${info.serial}</b></p><p>MAC <b>${info.mac}</b></p><p>Fingerprint<br><code style="font-size:2vh">${info.fingerprint}</code></p><p>Outputs: ${this.monitors.map((m) => m.names.join(' / ')).join(', ')}</p><p>Add this node to the desired-state repository to enrol it.</p></div>`;
-    const connector = first.names[0] ?? 'R1C1';
-    await this.restart({ output: `local/${connector}`, connector, mode: `${first.width}x${first.height}@60`, rotation: 0, wall: null, c: null, r: null, url: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), profile: 'not-enrolled', policy: null, enabled: true });
+    for (const m of this.monitors) {
+      const connector = m.names[0];
+      if (!connector) continue;
+      await this.restart({ output: `local/${connector}`, connector, mode: `${m.width}x${m.height}@60`, rotation: 0, wall: null, c: null, r: null, url: notEnrolledPage(info, connector), profile: `not-enrolled-${connector}`, policy: null, enabled: true });
+    }
   }
 
   /**

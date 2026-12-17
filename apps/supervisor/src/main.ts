@@ -26,12 +26,14 @@ let platform: Platform;
 let bootId: string;
 if (windows) {
   const host = new PowerShellHost();
+  const machine = await host.machine().catch(() => ({ serial: '', maker: '', model: '' }));
   const nic = Object.entries(networkInterfaces()).find(([name, a]) => (env.OVE_NIC ? name === env.OVE_NIC : a?.some((x) => !x.internal && x.family === 'IPv4')));
   platform = new WindowsPlatform({
     browser: env.OVE_BROWSER,
     profilesDir: env.OVE_PROFILES ?? join(base, 'profiles'),
     dataDir: base,
-    serial: await host.biosSerial().catch(() => 'unknown'),
+    serial: machine.serial || 'unknown',
+    model: [machine.maker, machine.model].filter(Boolean).join(' ') || null,
     mac: nic?.[1]?.find((x) => !x.internal)?.mac ?? '00:00:00:00:00:00',
     capture: env.OVE_CAPTURE === 'page' ? 'page' : 'screen',
     imageVersion: env.OVE_IMAGE_VERSION,

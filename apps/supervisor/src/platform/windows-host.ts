@@ -4,16 +4,17 @@
 // docs/windows-node.md.
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Raster } from '../frames';
-import type { EdidInfo, RawMonitor } from './windows-monitors';
+import type { WmiMonitor, RawMonitor } from './windows-monitors';
 
 /** A GDI grab: rows of B, G, R, each padded to `stride` bytes. */
 export type ScreenGrab = { width: number; height: number; stride: number; bgr: Uint8Array };
 
 export interface WindowsHost {
-  monitors(): Promise<{ monitors: RawMonitor[]; edids: EdidInfo[] }>;
+  monitors(): Promise<{ monitors: RawMonitor[]; edids: WmiMonitor[] }>;
   /** One copy of a rectangle of the desktop (physical pixels) at its own size, unscaled. */
   grab(rect: { x: number; y: number; width: number; height: number }): Promise<ScreenGrab>;
-  biosSerial(): Promise<string>;
+  /** BIOS serial (Win32_BIOS), maker and model (Win32_ComputerSystem). */
+  machine(): Promise<{ serial: string; maker: string; model: string }>;
   close(): void;
 }
 
@@ -56,6 +57,16 @@ public static class OveDisplays {
 
 function Text($a) { if ($a -eq $null) { return '' }; -join ($a | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) }
 
+# The monitor's EDID as the display driver stored it, under the same PnP instance as its WmiMonitorID entry
+function Read-Edid($inst) {
+  try {
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Enum\' + ($inst -replace '_\d+$', '') + '\Device Parameters'
+    $b = (Get-ItemProperty -Path $key -Name EDID).EDID
+    if ($b) { return [Convert]::ToBase64String([byte[]]$b) }
+  } catch {}
+  return $null
+}
+
 function Get-Monitors {
   if ($native) {
     $ms = @([OveDisplays]::Monitors() | ForEach-Object { @{ device = $_[0]; x = $_[1]; y = $_[2]; width = $_[3]; height = $_[4]; primary = $_[5]; path = $_[6] } })
@@ -64,7 +75,7 @@ function Get-Monitors {
   }
   $es = @()
   try {
-    $es = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object { @{ instance = $_.InstanceName; manufacturer = (Text $_.ManufacturerName); product = (Text $_.ProductCodeID); serial = (Text $_.SerialNumberID); name = (Text $_.UserFriendlyName) } })
+    $es = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object { @{ instance = $_.InstanceName; manufacturer = (Text $_.ManufacturerName); product = (Text $_.ProductCodeID); serial = (Text $_.SerialNumberID); name = (Text $_.UserFriendlyName); edid = (Read-Edid $_.InstanceName) } })
   } catch {}
   return @{ monitors = $ms; edids = $es; native = $native }
 }
@@ -96,7 +107,10 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
     switch ($req.cmd) {
       'monitors' { $res = Get-Monitors }
       'grab' { $res = Grab-Screen $req }
-      'serial' { $res = @{ serial = [string](Get-CimInstance Win32_BIOS).SerialNumber } }
+      'machine' {
+        $cs = Get-CimInstance Win32_ComputerSystem
+        $res = @{ serial = [string](Get-CimInstance Win32_BIOS).SerialNumber; maker = [string]$cs.Manufacturer; model = [string]$cs.Model }
+      }
       default { throw "unknown command $($req.cmd)" }
     }
     [Console]::Out.WriteLine((@{ id = $id; ok = $true; result = $res } | ConvertTo-Json -Compress -Depth 6))
@@ -216,7 +230,7 @@ export class PowerShellHost implements WindowsHost {
 
   async monitors() {
     const r = await this.call<{ monitors: unknown; edids: unknown }>('monitors');
-    return { monitors: list(r.monitors as RawMonitor | RawMonitor[]), edids: list(r.edids as EdidInfo | EdidInfo[]) };
+    return { monitors: list(r.monitors as RawMonitor | RawMonitor[]), edids: list(r.edids as WmiMonitor | WmiMonitor[]) };
   }
 
   async grab(rect: { x: number; y: number; width: number; height: number }): Promise<ScreenGrab> {
@@ -224,8 +238,9 @@ export class PowerShellHost implements WindowsHost {
     return { width: r.width, height: r.height, stride: r.stride, bgr: Buffer.from(r.payload, 'base64') };
   }
 
-  async biosSerial() {
-    return (await this.call<{ serial: string }>('serial')).serial.trim();
+  async machine() {
+    const r = await this.call<{ serial: string | null; maker: string | null; model: string | null }>('machine');
+    return { serial: (r.serial ?? '').trim(), maker: (r.maker ?? '').trim(), model: (r.model ?? '').trim() };
   }
 
   close() {

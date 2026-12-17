@@ -31,6 +31,12 @@ export type Browser = { spec: NodeSpecOutput; proc: ChildProcess | null; cdp: Cd
 
 const LEVEL: Record<string, RawRecord['level']> = { verbose: 'debug', debug: 'debug', log: 'info', info: 'info', warning: 'warning', warn: 'warning', error: 'error', assert: 'error' };
 
+/** The page each screen shows until the machine is enrolled: its enrolment code, large, as a data: URL. */
+export function notEnrolledPage(info: NotEnrolledInfo, connector: string): string {
+  const html = `<!doctype html><meta charset=utf-8><body style="margin:0;display:grid;place-items:center;height:100vh;background:#111;color:#eee;font:2.4vh system-ui;text-align:center"><div><p style="margin:0;opacity:.7">Waiting for enrolment</p><p style="margin:.2em 0;font:700 22vh ui-monospace,monospace;letter-spacing:.05em">${info.code}</p><p style="font-size:4vh;margin:0"><b>${info.node}</b> · ${connector}</p><p style="opacity:.7">Approve this machine in the OVE-HWM console, under Machines, by this code.</p><p style="opacity:.5;font-size:1.8vh">Serial ${info.serial} · MAC ${info.mac}<br><code>${info.fingerprint}</code></p></div>`;
+  return 'data:text/html;base64,' + Buffer.from(html).toString('base64');
+}
+
 export class LinuxPlatform implements Platform {
   readonly serial: string;
   readonly mac: string;
@@ -445,8 +451,7 @@ export class LinuxPlatform implements Platform {
   /** Every screen shows the enrolment code, large, so an administrator can match the machine in the console. */
   async showNotEnrolled(info: NotEnrolledInfo) {
     for (const connector of [...this.connectors()].sort()) {
-      const html = `<!doctype html><meta charset=utf-8><body style="margin:0;display:grid;place-items:center;height:100vh;background:#111;color:#eee;font:2.4vh system-ui;text-align:center"><div><p style="margin:0;opacity:.7">Waiting for enrolment</p><p style="margin:.2em 0;font:700 22vh ui-monospace,monospace;letter-spacing:.05em">${info.code}</p><p style="font-size:4vh;margin:0"><b>${info.node}</b> · ${connector}</p><p style="opacity:.7">Approve this machine in the OVE-HWM console, under Machines, by this code.</p><p style="opacity:.5;font-size:1.8vh">Serial ${info.serial} · MAC ${info.mac}<br><code>${info.fingerprint}</code></p></div>`;
-      await this.restart({ output: `local/${connector}`, connector, mode: '1920x1080@60', rotation: 0, wall: null, c: null, r: null, url: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), profile: `not-enrolled-${connector}`, policy: null, enabled: true });
+      await this.restart({ output: `local/${connector}`, connector, mode: '1920x1080@60', rotation: 0, wall: null, c: null, r: null, url: notEnrolledPage(info, connector), profile: `not-enrolled-${connector}`, policy: null, enabled: true });
     }
   }
 

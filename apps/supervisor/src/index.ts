@@ -3,7 +3,7 @@ export { SimPlatform, type SimPlatformOptions } from './platform/sim';
 export { LinuxPlatform } from './platform/linux';
 export { WindowsPlatform, WINDOWS_BROWSERS, policyRegCommands, parsePhaseOffset, type WindowsPlatformOptions } from './platform/windows';
 export { PowerShellHost, bgrToRaster, type WindowsHost, type ScreenGrab } from './platform/windows-host';
-export { identifyMonitors, resolveConnector, pnpKey, type Monitor, type RawMonitor, type EdidInfo } from './platform/windows-monitors';
+export { identifyMonitors, resolveConnector, pnpKey, type Monitor, type RawMonitor, type WmiMonitor } from './platform/windows-monitors';
 export { DesktopPlatform, DEFAULT_CHROME, type DesktopPlatformOptions } from './platform/desktop';
 export { TelemetryBuffer } from './buffer';
 export type { Platform, RawRecord, HostMetrics } from './platform/types';

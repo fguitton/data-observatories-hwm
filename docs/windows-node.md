@@ -55,22 +55,20 @@ Rows and columns are bands: two monitors share a row when their vertical centres
 
 The EDID comes from WMI (`root\wmi WmiMonitorID`). It is matched to the monitor through the monitor's device interface path (`EnumDisplayDevices` with `EDD_GET_DEVICE_INTERFACE_NAME`), which contains the same PnP instance as the WMI entry.
 
-**In desired state** a Windows node lists its outputs by these names:
+**In the node's record** the outputs carry these names. A Windows machine reports its screens as `TOP` and `BOTTOM` in its enrolment facts, and approving it in the console gives the node exactly those outputs, kept in MongoDB with the machine:
 
-```yaml
-# nodes/obs-node-07.yaml
-outputs:
-  - { connector: TOP, mode: 1920x1080@60 }
-  - { connector: BOTTOM, mode: 1920x1080@60 }
-```
+| Output | Connector | Mode |
+| --- | --- | --- |
+| `obs-node-07/TOP` | `TOP` | `1920x1080@60` |
+| `obs-node-07/BOTTOM` | `BOTTOM` | `1920x1080@60` |
 
-Walls refer to them as usual: `positions: { "3:1": obs-node-07/TOP, "3:2": obs-node-07/BOTTOM }`.
+Wall setup then places `obs-node-07/TOP` and `obs-node-07/BOTTOM` on the wall like any other outputs.
 
 - **Use `TOP` and `BOTTOM`** for the observatory. If a cable is swapped, or a panel is replaced, the content stays with the position, which is what a wall needs. The supervisor reports the panel's EDID serial in the output's annotations, so a replaced panel is visible.
 - **Use `EDID-…` names** only where content must follow a particular panel wherever it is plugged in.
 - **If a screen is missing**, the other one is called `MAIN`, so neither `TOP` nor `BOTTOM` is present. Both outputs are then reported absent, and the remaining screen never shows the wrong half of the wall. An `EDID-…` name still finds its panel in this case.
 
-**Desired-state schema:** no change. The connector field already accepts any `[A-Za-z0-9-]+` name, and these names fit. The supervisor ignores case, but desired state should use upper case. What changes is the convention for Windows nodes: their connectors are `TOP`/`BOTTOM` (or another name above), not DRM names like `DP-1`. A legacy node moved to the supervisor needs its `outputs` and its wall `positions` renamed. The importer's `DP-<n>` placeholders do not match anything on a Windows node, and the supervisor fails those outputs with `connector DP-1 not connected (monitors: TOP/R1C1/…, BOTTOM/R2C1/…)`.
+**Desired-state schema:** no change. The connector field already accepts any `[A-Za-z0-9-]+` name, and these names fit. The supervisor ignores case; enrolment records them in upper case. What changes is the convention for Windows nodes: their connectors are `TOP`/`BOTTOM` (or another name above), not DRM names like `DP-1`. A node created another way, such as by the legacy importer with its `DP-<n>` placeholders, needs its outputs and wall positions renamed before it runs the supervisor. Otherwise the supervisor fails those outputs with `connector DP-1 not connected (monitors: TOP/R1C1/…, BOTTOM/R2C1/…)`.
 
 When the arrangement changes while the supervisor runs (a screen unplugged, or settings changed), it reports a `display` record. It also restarts any browser whose monitor moved, placing it on the new bounds. The monitors are enumerated again on every apply and every observed-state report (every 10 s).
 
@@ -91,7 +89,7 @@ The platform's `screen(o)` returns one grab of the monitor: a raster (RGB, 3 byt
 
 The supervisor makes the thumbnail, the preview and the full frame from that one grab, with `downscale`, `thumbOf` and `encodeJpeg` in `frames.ts`. These are pure JS, because native image libraries such as `sharp` cannot be loaded from a `bun build --compile` binary. The `capture` operation is made the same way: one grab, shrunk and encoded as a JPEG on the node.
 
-The same helper enumerates the monitors and reads the BIOS serial. It uses `Add-Type` with a few `user32.dll` calls, compiled on the node by .NET. If `Add-Type` is blocked (PowerShell Constrained Language Mode), enumeration falls back to `System.Windows.Forms.Screen`: bounds still work, so `TOP`/`BOTTOM` still work, but `EDID-…` names do not.
+The same helper enumerates the monitors (with each one's raw EDID from the registry) and reads the machine's serial, maker and model. It uses `Add-Type` with a few `user32.dll` calls, compiled on the node by .NET. If `Add-Type` is blocked (PowerShell Constrained Language Mode), enumeration falls back to `System.Windows.Forms.Screen`: bounds still work, so `TOP`/`BOTTOM` still work, but `EDID-…` names do not.
 
 If a screen copy fails, the supervisor uses the browser's page screenshot for that grab and reports a `display` warning. Setting `OVE_CAPTURE=page` always uses the page screenshot. The page screenshot is always taken unscaled, at the page's own size: DevTools `Page.captureScreenshot` with a `clip.scale` makes Chrome lay the page out at another size for a moment, and the screen visibly flashes.
 
@@ -109,6 +107,25 @@ The Linux node writes a managed policy file. On Windows, Chrome and Edge read po
 
 - That key is read-only for users by default, so GPO must grant the kiosk user write access to it (see the table above). Without it, the `policies` field is acknowledged as `failed` with the `reg.exe` error.
 - Machine policy (`HKLM`) wins over user policy. GPO may set a baseline there, but must not set the policies the supervisor manages, or the desired state has no effect.
+
+## Enrolment
+
+The machine enrols like any other ([enrolment.md](enrolment.md)). Every Windows node gets the same GPO settings: the node id is the host name in lower case (`OBS-PC-07` → `obs-pc-07`), unless `OVE_NODE_ID` is set.
+
+Until it is approved, each monitor shows **Waiting for enrolment** with the enrolment code, the node id and the monitor's name (`TOP`, `BOTTOM`). The page is the same one the Linux node shows.
+
+`facts()` reports:
+
+| Fact | Source |
+| --- | --- |
+| Host name | Bun (`os.hostname`) |
+| Serial | `Win32_BIOS.SerialNumber`, read once at start |
+| Model | `Win32_ComputerSystem` maker and model, read once at start |
+| MACs | Every non-loopback network interface (Bun's `os.networkInterfaces`) |
+| OS | `Windows <version>` |
+| Monitors | Each named monitor, with its first name (`TOP`, `BOTTOM`), `<w>x<h>@60` (the refresh rate is not read; 60 Hz is assumed, as on Linux), its bounds on the desktop, and its EDID maker, model and serial |
+
+The EDID comes from the raw bytes the display driver stores in the registry (`HKLM\SYSTEM\CurrentControlSet\Enum\DISPLAY\<id>\<instance>\Device Parameters\EDID`), decoded by the same `parseEdid` as on Linux. When those bytes cannot be read, it comes from WmiMonitorID's strings instead. `facts()` uses the monitors as they were last enumerated, so it costs nothing to call.
 
 ## Metrics and records
 
@@ -136,4 +153,6 @@ Everything below was written without a Windows machine. The monitor naming, the 
 8. The scheduled task starts the supervisor at logon, hidden, and restarts it after it exits.
 9. The node key folder's ACL keeps other users out.
 10. Windows keeps the arrangement across reboots and display driver updates, and swapping cables between the two screens leaves `TOP` as the top screen.
-11. The `serial` (BIOS) and `mac` values match what IT records, so enrolment can rely on them.
+11. The `serial` (BIOS), model and MAC values match what IT records, so the console can match a machine to a known node.
+12. The kiosk user can read the monitors' `EDID` values under `HKLM\SYSTEM\CurrentControlSet\Enum\DISPLAY` (normally readable by all users), and `parseEdid` gives the panels' real maker, model and serial.
+13. Chrome and Edge accept `data:*` in `URLAllowlist` from the `HKCU` policy key, so the wall setup pattern page loads.

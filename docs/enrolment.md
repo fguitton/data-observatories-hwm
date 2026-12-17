@@ -48,7 +48,7 @@ At most 500 machines wait at once; more are turned away with a warning event, so
 
 - Importing the existing hardware manifest as known machines, so the 32 observatory machines link themselves when they first connect. This will be designed once the manifest is in hand.
 - Bridges are still enrolled with the site's configuration, not through the console.
-- A Windows supervisor needs its own `facts()`: host name, BIOS serial, MACs, and TOP/BOTTOM monitors with EDID from WMI. Without it, a Windows machine reports what the Linux code can find.
+- The Windows supervisor's `facts()` (host name, BIOS serial, model, MACs, and `TOP`/`BOTTOM` monitors with EDID from the registry or WMI) has not been run on Windows. See [windows-node.md](windows-node.md).
 - The node model and image ring can't be chosen in the console yet; approval uses the defaults.
 
 ## Trying it

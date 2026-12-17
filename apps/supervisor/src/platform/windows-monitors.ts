@@ -16,14 +16,14 @@ export type RawMonitor = {
   path: string | null;
 };
 
-/** One entry of WMI root\wmi WmiMonitorID, strings already decoded. */
-export type EdidInfo = { instance: string; manufacturer: string; product: string; serial: string; name: string };
+/** One entry of WMI root\wmi WmiMonitorID, strings already decoded, with the raw EDID (base64) from the registry when readable. */
+export type WmiMonitor = { instance: string; manufacturer: string; product: string; serial: string; name: string; edid?: string | null };
 
 export type Monitor = RawMonitor & {
   /** 1-based row and column in the node's own arrangement, top-left first. */
   row: number;
   col: number;
-  edid: EdidInfo | null;
+  edid: WmiMonitor | null;
   /** Every connector name that selects this monitor, upper case: the position name first, then R<r>C<c>, then EDID-… */
   names: string[];
 };
@@ -55,7 +55,7 @@ function bands(items: { centre: number; size: number }[]): number[] {
 const clean = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '');
 
 /** An EDID serial that names one panel: not empty, not all zeros, not shared with another monitor on the node. */
-function edidName(e: EdidInfo | null): string | null {
+function edidName(e: WmiMonitor | null): string | null {
   if (!e) return null;
   const serial = clean(e.serial);
   if (!serial || /^0+$/.test(serial)) return null;
@@ -67,7 +67,7 @@ function edidName(e: EdidInfo | null): string | null {
  * BOTTOM, a horizontal pair LEFT and RIGHT, a lone monitor MAIN. Every monitor is also R<row>C<col>, and EDID-<maker
  * ><product>-<serial> when its EDID carries a serial no other monitor on the node shares.
  */
-export function identifyMonitors(raw: RawMonitor[], edids: EdidInfo[] = []): Monitor[] {
+export function identifyMonitors(raw: RawMonitor[], edids: WmiMonitor[] = []): Monitor[] {
   const rows = bands(raw.map((m) => ({ centre: m.y + m.height / 2, size: m.height })));
   const cols = bands(raw.map((m) => ({ centre: m.x + m.width / 2, size: m.width })));
   const nRows = Math.max(0, ...rows);

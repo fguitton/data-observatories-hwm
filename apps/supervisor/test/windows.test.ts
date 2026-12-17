@@ -1,14 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { MachineFacts } from '@ove/facility-api';
 import type { NodeSpec, NodeSpecOutput } from '@ove/spec-schema';
 import type { z } from 'zod';
 import { thumbOf } from '../src/frames';
 import { bgrToRaster, type ScreenGrab, type WindowsHost } from '../src/platform/windows-host';
-import { identifyMonitors, pnpKey, resolveConnector, type EdidInfo, type RawMonitor } from '../src/platform/windows-monitors';
+import { identifyMonitors, pnpKey, resolveConnector, type WmiMonitor, type RawMonitor } from '../src/platform/windows-monitors';
 import { parsePhaseOffset, policyRegCommands, WindowsPlatform } from '../src/platform/windows';
 
 const GUID = '{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}';
 const path = (pnp: string, uid: number) => `\\\\?\\DISPLAY#${pnp}#5&1a2b3c&0&UID${uid}#${GUID}`;
-const edid = (pnp: string, uid: number, serial: string): EdidInfo => ({ instance: `DISPLAY\\${pnp}\\5&1a2b3c&0&UID${uid}_0`, manufacturer: pnp.slice(0, 3), product: pnp.slice(3), serial, name: 'TEST PANEL' });
+const edid = (pnp: string, uid: number, serial: string): WmiMonitor => ({ instance: `DISPLAY\\${pnp}\\5&1a2b3c&0&UID${uid}_0`, manufacturer: pnp.slice(0, 3), product: pnp.slice(3), serial, name: 'TEST PANEL' });
 
 // Two 1920×1080 panels stacked; the primary is the bottom one, so the top one sits at negative y.
 const top = (device: string): RawMonitor => ({ device, x: 0, y: -1080, width: 1920, height: 1080, primary: false, path: path('SAM7101', 4352) });
@@ -86,7 +87,7 @@ describe('monitor identity', () => {
 
 class FakeHost implements WindowsHost {
   grabs: { x: number; y: number; width: number; height: number }[] = [];
-  constructor(public monitorsNow: RawMonitor[], public edids: EdidInfo[] = []) {}
+  constructor(public monitorsNow: RawMonitor[], public edids: WmiMonitor[] = []) {}
   async monitors() {
     return { monitors: this.monitorsNow, edids: this.edids };
   }
@@ -98,16 +99,38 @@ class FakeHost implements WindowsHost {
     for (let y = 0; y < rect.height; y++) for (let x = 0; x < rect.width / 2; x++) bgr.fill(255, y * stride + x * 3, y * stride + x * 3 + 3);
     return { width: rect.width, height: rect.height, stride, bgr };
   }
-  async biosSerial() {
-    return 'SERIAL';
+  async machine() {
+    return { serial: 'SERIAL', maker: 'Dell Inc.', model: 'Precision 3660' };
   }
   close() {}
 }
 
 class TestPlatform extends WindowsPlatform {
+  started: NodeSpecOutput[] = [];
   args(o: NodeSpecOutput) {
     return this.browserArgs(o, 'C:\\p');
   }
+  /** Records the browsers it would start instead of starting them. */
+  protected override async restart(o: NodeSpecOutput) {
+    this.started.push(o);
+  }
+}
+
+/** A 128-byte EDID block with a maker, a monitor name (0xFC) and a serial (0xFF) descriptor. */
+function edidBytes(make: string, name: string, serial: string): Uint8Array {
+  const b = new Uint8Array(128);
+  b.set([0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
+  const id = ((make.charCodeAt(0) - 64) << 10) | ((make.charCodeAt(1) - 64) << 5) | (make.charCodeAt(2) - 64);
+  b[8] = id >> 8;
+  b[9] = id & 0xff;
+  const text = (off: number, tag: number, s: string) => {
+    b[off + 3] = tag;
+    b.set([...(s + '\n').padEnd(13, ' ')].slice(0, 13).map((c) => c.charCodeAt(0)), off + 5);
+  };
+  b.fill(1, 54, 72); // descriptor 1: a timing
+  text(72, 0xff, serial);
+  text(90, 0xfc, name);
+  return b;
 }
 
 const output = (connector: string): NodeSpecOutput => ({ output: `node/${connector}`, connector, mode: '1920x1080@60', rotation: 0, wall: 'w', c: 1, r: connector === 'TOP' ? 1 : 2, url: 'https://wall.example/', profile: connector.toLowerCase(), policy: null, enabled: true });
@@ -210,5 +233,50 @@ describe('rasters', () => {
     // 2 × 2, stride 8: (blue, red) / (green, white)
     const bgr = new Uint8Array([255, 0, 0, 0, 0, 255, 9, 9, 0, 255, 0, 255, 255, 255, 9, 9]);
     expect([...bgrToRaster(bgr, 2, 2, 8).rgb]).toEqual([0, 0, 255, 255, 0, 0, 0, 255, 0, 255, 255, 255]);
+  });
+});
+
+describe('Windows enrolment', () => {
+  test('facts: TOP and BOTTOM with mode, bounds and the EDID read from the registry', async () => {
+    const edids = [{ ...EDIDS[0]!, edid: Buffer.from(edidBytes('SAM', 'LH55QMR', 'H4ZR100001')).toString('base64') }, EDIDS[1]!];
+    const p = new TestPlatform({ browser: 'C:\\chrome.exe', profilesDir: '/nonexistent', dataDir: '/nonexistent', serial: 'CZC1234', mac: 'aa:bb:cc:dd:ee:ff', model: 'Dell Inc. Precision 3660', host: new FakeHost([bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')], edids), run: () => ({ exitCode: 0, stdout: '', stderr: '' }) });
+    await p.refresh();
+    const f = MachineFacts.parse(p.facts());
+    expect(f).toMatchObject({ serial: 'CZC1234', model: 'Dell Inc. Precision 3660' });
+    expect(f.os).toStartWith('Windows ');
+    expect(f.monitors).toEqual([
+      // registry bytes, through parseEdid
+      { connector: 'TOP', mode: '1920x1080@60', bounds: { x: 0, y: -1080, w: 1920, h: 1080 }, edid: { make: 'SAM', model: 'LH55QMR', serial: 'H4ZR100001' } },
+      // no registry bytes: WmiMonitorID's strings
+      { connector: 'BOTTOM', mode: '1920x1080@60', bounds: { x: 0, y: 0, w: 1920, h: 1080 }, edid: { make: 'SAM', model: 'TEST PANEL', serial: 'H4ZR100002' } }
+    ]);
+  });
+
+  test('facts before any enumeration still parse', () => {
+    const p = make(new FakeHost([]));
+    const f = MachineFacts.parse(p.facts());
+    expect(f.monitors).toEqual([]);
+    expect(f.model).toBeNull();
+  });
+
+  test('the enrolment code goes on every monitor, under its position name', async () => {
+    const p = make(new FakeHost([bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')]));
+    await p.showNotEnrolled({ node: 'obs-node-07', code: 'K7QX-2M4D', serial: 'CZC1234', mac: 'aa:bb:cc:dd:ee:ff', fingerprint: 'f'.repeat(64) });
+    expect(p.started.map((o) => [o.connector, o.profile])).toEqual([
+      ['TOP', 'not-enrolled-TOP'],
+      ['BOTTOM', 'not-enrolled-BOTTOM']
+    ]);
+    const page = Buffer.from(p.started[0]!.url!.split(',')[1]!, 'base64').toString('utf8');
+    expect(page).toContain('K7QX-2M4D');
+    expect(page).toContain('obs-node-07');
+    expect(page).not.toMatch(/repositor|git/i);
+  });
+
+  test('the wall setup policy allows data: pages as data:*', async () => {
+    const runs: string[][] = [];
+    const p = make(new FakeHost([]), runs);
+    const acks = await p.apply({ outputs: [], policies: { 'ove-hwm-setup': { url_allowlist: ['data:text/html'], devtools: false, downloads: false, extensions: false, password_manager: false, first_run_prompts: false } } } as unknown as z.infer<typeof NodeSpec>, null);
+    expect(acks.find((a) => a.field === 'policies')).toMatchObject({ status: 'applied' });
+    expect(runs).toContainEqual(['reg', 'add', 'HKCU\\Software\\Policies\\Google\\Chrome\\URLAllowlist', '/v', '1', '/t', 'REG_SZ', '/d', 'data:*', '/f']);
   });
 });
