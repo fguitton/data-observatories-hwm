@@ -2,7 +2,7 @@ export { Supervisor, SUPERVISOR_VERSION, type SupervisorOptions } from './superv
 export { SimPlatform, type SimPlatformOptions } from './platform/sim';
 export { LinuxPlatform } from './platform/linux';
 export { WindowsPlatform, WINDOWS_BROWSERS, policyRegCommands, parsePhaseOffset, type WindowsPlatformOptions } from './platform/windows';
-export { PowerShellHost, type WindowsHost, type ScreenCopy } from './platform/windows-host';
+export { PowerShellHost, bgrToRaster, type WindowsHost, type ScreenGrab } from './platform/windows-host';
 export { identifyMonitors, resolveConnector, pnpKey, type Monitor, type RawMonitor, type EdidInfo } from './platform/windows-monitors';
 export { DesktopPlatform, DEFAULT_CHROME, type DesktopPlatformOptions } from './platform/desktop';
 export { TelemetryBuffer } from './buffer';

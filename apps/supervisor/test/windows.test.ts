@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { NodeSpec, NodeSpecOutput } from '@ove/spec-schema';
 import type { z } from 'zod';
-import { encodePng } from '../src/frames';
-import type { ScreenCopy, WindowsHost } from '../src/platform/windows-host';
+import { thumbOf } from '../src/frames';
+import { bgrToRaster, type ScreenGrab, type WindowsHost } from '../src/platform/windows-host';
 import { identifyMonitors, pnpKey, resolveConnector, type EdidInfo, type RawMonitor } from '../src/platform/windows-monitors';
 import { parsePhaseOffset, policyRegCommands, WindowsPlatform } from '../src/platform/windows';
 
@@ -85,14 +85,18 @@ describe('monitor identity', () => {
 });
 
 class FakeHost implements WindowsHost {
-  copies: { x: number; y: number; width: number; height: number; outW: number; outH: number }[] = [];
+  grabs: { x: number; y: number; width: number; height: number }[] = [];
   constructor(public monitorsNow: RawMonitor[], public edids: EdidInfo[] = []) {}
   async monitors() {
     return { monitors: this.monitorsNow, edids: this.edids };
   }
-  async copyScreen(rect: { x: number; y: number; width: number; height: number }, outW: number, outH: number): Promise<ScreenCopy> {
-    this.copies.push({ ...rect, outW, outH });
-    return { jpeg: 'AAAA', thumbPng: Buffer.from(encodePng(32, 18, () => [255, 255, 255])).toString('base64'), width: outW, height: outH };
+  /** A white left half and a black right half, in GDI's padded BGR rows. */
+  async grab(rect: { x: number; y: number; width: number; height: number }): Promise<ScreenGrab> {
+    this.grabs.push(rect);
+    const stride = Math.ceil((rect.width * 3) / 4) * 4;
+    const bgr = new Uint8Array(stride * rect.height);
+    for (let y = 0; y < rect.height; y++) for (let x = 0; x < rect.width / 2; x++) bgr.fill(255, y * stride + x * 3, y * stride + x * 3 + 3);
+    return { width: rect.width, height: rect.height, stride, bgr };
   }
   async biosSerial() {
     return 'SERIAL';
@@ -149,15 +153,32 @@ describe('Windows platform', () => {
     expect(records).toEqual(['display:monitors changed: MAIN=b@0,0 1920x1080']);
   });
 
-  test('frames copy the monitor\'s own rectangle of the desktop', async () => {
+  test('screen() grabs the monitor\'s own rectangle once, at its own pixels', async () => {
     const host = new FakeHost([bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')]);
     const p = make(host);
     await p.refresh();
-    const f = await p.frame(output('TOP'), 480, 270);
-    expect(host.copies).toEqual([{ x: 0, y: -1080, width: 1920, height: 1080, outW: 480, outH: 270 }]);
-    expect(f).toMatchObject({ mime: 'image/jpeg', data: 'AAAA', width: 480, height: 270 });
-    expect(f.thumb.length).toBe(32 * 18);
-    expect(f.thumb[0]).toBe(255);
+    const r = await p.screen(output('TOP'));
+    expect(host.grabs).toEqual([{ x: 0, y: -1080, width: 1920, height: 1080 }]);
+    expect([r.width, r.height, r.rgb.length]).toEqual([1920, 1080, 1920 * 1080 * 3]);
+    expect([...r.rgb.subarray(0, 3)]).toEqual([255, 255, 255]);
+    expect([...r.rgb.subarray(1919 * 3, 1920 * 3)]).toEqual([0, 0, 0]);
+  });
+
+  test('capture() is one grab, shrunk to fit and encoded as JPEG', async () => {
+    const host = new FakeHost([bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')]);
+    const p = make(host);
+    await p.refresh();
+    const c = await p.capture(output('BOTTOM'), 480, 270);
+    expect(host.grabs).toEqual([{ x: 0, y: 0, width: 1920, height: 1080 }]);
+    expect(c).toMatchObject({ mime: 'image/jpeg', width: 480, height: 270 });
+    expect([...Buffer.from(c.data, 'base64').subarray(0, 2)]).toEqual([0xff, 0xd8]);
+  });
+
+  test('the grab makes a thumbnail with the light half on the left', async () => {
+    const p = make(new FakeHost([top('a'), bottom('b')]));
+    await p.refresh();
+    const t = thumbOf(await p.screen(output('TOP')));
+    expect([t[0], t[31]]).toEqual([255, 0]);
   });
 
   test('browser policy goes to the user policy key, lists as numbered subkeys', () => {
@@ -181,5 +202,13 @@ describe('Windows platform', () => {
   test('clock offset from w32tm', () => {
     expect(parsePhaseOffset('Leap Indicator: 0(no warning)\r\nPhase Offset: -0.0012346s\r\nClockRate: 0.0156250s')).toBe(-1.235);
     expect(parsePhaseOffset('The following error occurred')).toBeNull();
+  });
+});
+
+describe('rasters', () => {
+  test('padded BGR rows become packed RGB', () => {
+    // 2 × 2, stride 8: (blue, red) / (green, white)
+    const bgr = new Uint8Array([255, 0, 0, 0, 0, 255, 9, 9, 0, 255, 0, 255, 255, 255, 9, 9]);
+    expect([...bgrToRaster(bgr, 2, 2, 8).rgb]).toEqual([0, 0, 255, 255, 0, 0, 0, 255, 0, 255, 255, 255]);
   });
 });

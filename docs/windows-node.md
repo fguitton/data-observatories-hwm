@@ -85,11 +85,15 @@ Live frames and the `capture` operation should show what the screen actually sho
 | GDI `BitBlt` (`Graphics.CopyFromScreen`) | Yes, from the composed desktop | No: .NET Framework, already on every Windows | Slower (tens of ms for 1080p); protected video and some hardware overlays come out black |
 | Browser screenshot (`Page.captureScreenshot`) | No: only the page | No | Misses everything outside the page, including a dead browser |
 
-**Chosen: GDI copy**, because it needs no native code. A long-lived Windows PowerShell 5.1 process (`powershell.exe -EncodedCommand`, part of every Windows install) answers requests on standard input. Each frame is one copy of the monitor's rectangle, scaled on the node to a JPEG of at most 480 × 270, plus a 32 × 18 PNG for the change thumbnail. One process serves every request, so there is no PowerShell start-up per frame.
+**Chosen: GDI copy**, because it needs no native code. A long-lived Windows PowerShell 5.1 process (`powershell.exe -EncodedCommand`, part of every Windows install) answers requests on standard input. One process serves every request, so there is no PowerShell start-up per frame.
+
+The platform's `screen(o)` returns one grab of the monitor: a raster (RGB, 3 bytes per pixel) at the pixels the monitor is drawn with. Nothing is scaled or re-rendered. The helper copies the monitor's rectangle into a 24-bit bitmap and sends its rows as one base64 line after the JSON reply. That is about 8 MB of text for a 1080p screen, kept out of `ConvertTo-Json`, which is slow on large strings.
+
+The supervisor makes the thumbnail, the preview and the full frame from that one grab, with `downscale`, `thumbOf` and `encodeJpeg` in `frames.ts`. These are pure JS, because native image libraries such as `sharp` cannot be loaded from a `bun build --compile` binary. The `capture` operation is made the same way: one grab, shrunk and encoded as a JPEG on the node.
 
 The same helper enumerates the monitors and reads the BIOS serial. It uses `Add-Type` with a few `user32.dll` calls, compiled on the node by .NET. If `Add-Type` is blocked (PowerShell Constrained Language Mode), enumeration falls back to `System.Windows.Forms.Screen`: bounds still work, so `TOP`/`BOTTOM` still work, but `EDID-…` names do not.
 
-If a screen copy fails, the supervisor uses the browser's page screenshot for that frame and reports a `display` warning. Setting `OVE_CAPTURE=page` always uses the page screenshot.
+If a screen copy fails, the supervisor uses the browser's page screenshot for that grab and reports a `display` warning. Setting `OVE_CAPTURE=page` always uses the page screenshot. The page screenshot is always taken unscaled, at the page's own size: DevTools `Page.captureScreenshot` with a `clip.scale` makes Chrome lay the page out at another size for a moment, and the screen visibly flashes.
 
 If GDI turns out to be too slow or shows black on the real hardware, the next step is a small signed WGC helper behind the same `WindowsHost` interface.
 
@@ -126,7 +130,7 @@ Everything below was written without a Windows machine. The monitor naming, the 
 2. The PowerShell helper: starts with `-EncodedCommand` (about 15 000 characters, within the 32 767-character command-line limit) under the site's execution policy and AppLocker or WDAC rules, compiles its `Add-Type` block, reads replies line by line, and returns EDIDs from `WmiMonitorID` that match the device paths.
 3. `SetProcessDpiAwarenessContext` succeeds in `powershell.exe`, so bounds and copies are in physical pixels. With scaling at 100 % this does not matter.
 4. Chrome or Edge with `--kiosk --window-position` opens full screen on the right monitor, including the one at negative coordinates. `Browser.setWindowBounds` can move a kiosk window if it opened in the wrong place.
-5. `CopyFromScreen` shows the browser's content and not black, on the observatory's GPUs, and takes well under the 2 s frame interval for two screens.
+5. `CopyFromScreen` shows the browser's content and not black, on the observatory's GPUs. One grab per screen, including the 8 MB base64 line through the pipe and the conversion to RGB, takes well under the 2 s frame interval for two screens.
 6. The browser reads policy written to `HKCU\Software\Policies\…`, the GPO grants write access there, and nothing in `HKLM` overrides it.
 7. `shutdown.exe /r /f /t 0` and `/s /f /t 0` work from the kiosk user under the site's GPO.
 8. The scheduled task starts the supervisor at logon, hidden, and restarts it after it exits.

@@ -1,7 +1,7 @@
 // A Windows node: the supervisor runs in the auto-logged-on user session and keeps one Chrome (or Edge) per monitor
 // in kiosk mode on that monitor's bounds, driven over a DevTools pipe by the Linux platform's code. Monitors are
-// named by position and EDID (windows-monitors.ts), never by Windows display number. Live frames are GDI copies of
-// the monitor, taken by a PowerShell helper (windows-host.ts). NOT verified on Windows: see docs/windows-node.md.
+// named by position and EDID (windows-monitors.ts), never by Windows display number. `screen()` grabs what a monitor
+// shows with a GDI copy, taken by a PowerShell helper (windows-host.ts). NOT verified on Windows: see docs/windows-node.md.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import { cpus, freemem, totalmem, uptime } from 'node:os';
@@ -10,9 +10,9 @@ import type { z } from 'zod';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import type { CdpPipe } from './cdp';
 import { LinuxPlatform } from './linux';
-import { pngThumb, THUMB_W, type FrameImage } from '../frames';
+import { decodePng, downscale, encodeJpeg, type Raster } from '../frames';
 import type { HostMetrics } from './types';
-import { PowerShellHost, type WindowsHost } from './windows-host';
+import { bgrToRaster, PowerShellHost, type WindowsHost } from './windows-host';
 import { identifyMonitors, resolveConnector, type Monitor } from './windows-monitors';
 
 export type RunResult = { exitCode: number; stdout: string; stderr: string };
@@ -208,38 +208,31 @@ export class WindowsPlatform extends LinuxPlatform {
     await this.restart({ output: `local/${connector}`, connector, mode: `${first.width}x${first.height}@60`, rotation: 0, wall: null, c: null, r: null, url: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), profile: 'not-enrolled', policy: null, enabled: true });
   }
 
-  /** The browser's screenshot of its page, scaled to fit: the fallback when the screen cannot be copied. */
-  private async pageShot(o: NodeSpecOutput, w: number, h: number, scale: number, format: 'jpeg' | 'png') {
-    const { b, session } = this.browser(o);
-    const r = await b.cdp!.send<{ data: string }>('Page.captureScreenshot', { format, ...(format === 'jpeg' ? { quality: 75 } : {}), clip: { x: 0, y: 0, width: w, height: h, scale } }, session);
-    return r.data;
-  }
-
-  override async capture(o: NodeSpecOutput, maxW: number, maxH: number) {
-    const f = await this.frame(o, maxW, maxH);
-    return { mime: f.mime, data: f.data, width: f.width, height: f.height };
-  }
-
   /**
-   * What the monitor shows, copied from the desktop (anything over the browser included). If the copy fails, the
-   * browser's own screenshot of its page, which cannot show a dialog or a dead browser; that is reported once.
+   * One grab of what the monitor shows, at the pixels it is drawn with: a GDI copy of its rectangle of the desktop,
+   * anything over the browser included. If the copy fails, the browser's own screenshot of its page, unscaled (a
+   * `clip.scale` would make Chrome re-lay the page out at another size for a moment, and the screen flash), which
+   * cannot show a dialog or a dead browser; each fallback is reported.
    */
-  override async frame(o: NodeSpecOutput, maxW: number, maxH: number): Promise<FrameImage> {
+  override async screen(o: NodeSpecOutput): Promise<Raster> {
     const m = this.monitor(o);
-    const scale = Math.min(maxW / m.width, maxH / m.height, 1);
-    const width = Math.round(m.width * scale);
-    const height = Math.round(m.height * scale);
     if (this.w.capture !== 'page') {
       try {
-        const c = await this.host.copyScreen({ x: m.x, y: m.y, width: m.width, height: m.height }, width, height, 70);
-        return { mime: 'image/jpeg', data: c.jpeg, width, height, thumb: pngThumb(Buffer.from(c.thumbPng, 'base64')) };
+        const g = await this.host.grab({ x: m.x, y: m.y, width: m.width, height: m.height });
+        return bgrToRaster(g.bgr, g.width, g.height, g.stride);
       } catch (e) {
         this.emit({ source: 'display', level: 'warning', message: `screen copy of ${o.connector} failed, using the page screenshot: ${(e as Error).message}`, connector: o.connector });
       }
     }
-    const data = await this.pageShot(o, m.width, m.height, scale, 'jpeg');
-    const tiny = await this.pageShot(o, m.width, m.height, THUMB_W / m.width, 'png');
-    return { mime: 'image/jpeg', data, width, height, thumb: pngThumb(Buffer.from(tiny, 'base64')) };
+    const { b, session } = this.browser(o);
+    const r = await b.cdp!.send<{ data: string }>('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true }, session);
+    return decodePng(Buffer.from(r.data, 'base64'));
+  }
+
+  /** The capture operation, made like live frames: one grab, shrunk here. */
+  override async capture(o: NodeSpecOutput, maxW: number, maxH: number) {
+    const img = encodeJpeg(downscale(await this.screen(o), maxW, maxH), 80);
+    return { mime: img.mime, data: Buffer.from(img.data).toString('base64'), width: img.width, height: img.height };
   }
 
   override async metrics(): Promise<HostMetrics> {

@@ -3,14 +3,16 @@
 // process (part of every Windows 10/11 install), so nothing native is shipped. NOT verified on Windows: see
 // docs/windows-node.md.
 import { spawn, type ChildProcess } from 'node:child_process';
+import type { Raster } from '../frames';
 import type { EdidInfo, RawMonitor } from './windows-monitors';
 
-export type ScreenCopy = { jpeg: string; thumbPng: string; width: number; height: number };
+/** A GDI grab: rows of B, G, R, each padded to `stride` bytes. */
+export type ScreenGrab = { width: number; height: number; stride: number; bgr: Uint8Array };
 
 export interface WindowsHost {
   monitors(): Promise<{ monitors: RawMonitor[]; edids: EdidInfo[] }>;
-  /** Copies a rectangle of the desktop (physical pixels), scaled to outW × outH, as a JPEG plus a 32 × 18 PNG. */
-  copyScreen(rect: { x: number; y: number; width: number; height: number }, outW: number, outH: number, quality: number): Promise<ScreenCopy>;
+  /** One copy of a rectangle of the desktop (physical pixels) at its own size, unscaled. */
+  grab(rect: { x: number; y: number; width: number; height: number }): Promise<ScreenGrab>;
   biosSerial(): Promise<string>;
   close(): void;
 }
@@ -67,45 +69,59 @@ function Get-Monitors {
   return @{ monitors = $ms; edids = $es; native = $native }
 }
 
-$jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
-
-function Copy-Screen($r) {
-  $src = New-Object System.Drawing.Bitmap ([int]$r.width), ([int]$r.height)
-  $g = [System.Drawing.Graphics]::FromImage($src)
-  try { $g.CopyFromScreen([int]$r.x, [int]$r.y, 0, 0, $src.Size) } finally { $g.Dispose() }
-  $out = New-Object System.Drawing.Bitmap ([int]$r.outW), ([int]$r.outH)
-  $g = [System.Drawing.Graphics]::FromImage($out)
-  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
-  $g.DrawImage($src, 0, 0, [int]$r.outW, [int]$r.outH); $g.Dispose()
-  $tiny = New-Object System.Drawing.Bitmap 32, 18
-  $g = [System.Drawing.Graphics]::FromImage($tiny)
-  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBilinear
-  $g.DrawImage($src, 0, 0, 32, 18); $g.Dispose(); $src.Dispose()
-  $p = New-Object System.Drawing.Imaging.EncoderParameters 1
-  $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]$r.quality)
-  $ms = New-Object IO.MemoryStream; $out.Save($ms, $jpegCodec, $p); $out.Dispose()
-  $ts = New-Object IO.MemoryStream; $tiny.Save($ts, [System.Drawing.Imaging.ImageFormat]::Png); $tiny.Dispose()
-  return @{ jpeg = [Convert]::ToBase64String($ms.ToArray()); thumbPng = [Convert]::ToBase64String($ts.ToArray()); width = [int]$r.outW; height = [int]$r.outH }
+# One grab of the monitor at its own pixels, nothing re-rendered: rows of B, G, R, padded to Stride bytes. The bytes
+# go on their own line after the reply (base64), not through ConvertTo-Json, which is slow on megabytes.
+function Grab-Screen($r) {
+  $w = [int]$r.width; $h = [int]$r.height
+  $fmt = [System.Drawing.Imaging.PixelFormat]::Format24bppRgb
+  $bmp = New-Object System.Drawing.Bitmap $w, $h, $fmt
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  try { $g.CopyFromScreen([int]$r.x, [int]$r.y, 0, 0, $bmp.Size) } finally { $g.Dispose() }
+  $d = $bmp.LockBits((New-Object System.Drawing.Rectangle 0, 0, $w, $h), [System.Drawing.Imaging.ImageLockMode]::ReadOnly, $fmt)
+  try {
+    $bytes = New-Object byte[] ($d.Stride * $h)
+    [Runtime.InteropServices.Marshal]::Copy($d.Scan0, $bytes, 0, $bytes.Length)
+    $stride = $d.Stride
+  } finally { $bmp.UnlockBits($d); $bmp.Dispose() }
+  $script:payload = [Convert]::ToBase64String($bytes)
+  return @{ width = $w; height = $h; stride = $stride; payload = $true }
 }
 
 while (($line = [Console]::In.ReadLine()) -ne $null) {
   $id = $null
+  $script:payload = $null
   try {
     $req = $line | ConvertFrom-Json
     $id = $req.id
     switch ($req.cmd) {
       'monitors' { $res = Get-Monitors }
-      'copy' { $res = Copy-Screen $req }
+      'grab' { $res = Grab-Screen $req }
       'serial' { $res = @{ serial = [string](Get-CimInstance Win32_BIOS).SerialNumber } }
       default { throw "unknown command $($req.cmd)" }
     }
     [Console]::Out.WriteLine((@{ id = $id; ok = $true; result = $res } | ConvertTo-Json -Compress -Depth 6))
+    if ($script:payload -ne $null) { [Console]::Out.WriteLine($script:payload) }
   } catch {
     [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = [string]$_.Exception.Message } | ConvertTo-Json -Compress))
   }
   [Console]::Out.Flush()
 }
 `;
+
+/** GDI's Format24bppRgb rows (B, G, R, each row padded to `stride` bytes) to a packed RGB raster. */
+export function bgrToRaster(bgr: Uint8Array, width: number, height: number, stride: number): Raster {
+  const rgb = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    const s = y * stride;
+    const d = y * width * 3;
+    for (let x = 0; x < width * 3; x += 3) {
+      rgb[d + x] = bgr[s + x + 2]!;
+      rgb[d + x + 1] = bgr[s + x + 1]!;
+      rgb[d + x + 2] = bgr[s + x]!;
+    }
+  }
+  return { width, height, rgb };
+}
 
 /** PowerShell's -EncodedCommand: base64 of UTF-16LE. Execution policy applies to script files, not to this. */
 export function encodePowerShell(script: string): string {
@@ -123,6 +139,8 @@ export class PowerShellHost implements WindowsHost {
   private pending = new Map<number, Pending>();
   private buf = '';
   private closed = false;
+  /** A reply whose bytes follow on the next line. */
+  private awaiting: { q: Pending; result: Record<string, unknown> } | null = null;
 
   constructor(private exe = 'powershell.exe', private timeoutMs = 15000) {}
 
@@ -130,6 +148,7 @@ export class PowerShellHost implements WindowsHost {
     const p = spawn(this.exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encodePowerShell(SCRIPT)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     this.proc = p;
     this.buf = '';
+    this.awaiting = null;
     p.stdout!.setEncoding('utf8');
     p.stdout!.on('data', (chunk: string) => {
       this.buf += chunk;
@@ -148,12 +167,20 @@ export class PowerShellHost implements WindowsHost {
         q.reject(new Error(why));
       }
       this.pending.clear();
+      this.awaiting?.q.reject(new Error(why));
+      this.awaiting = null;
     };
     p.on('exit', (code) => fail(`PowerShell helper exited (${code})`));
     p.on('error', (e) => fail(`PowerShell helper failed: ${e.message}`));
   }
 
   private dispatch(line: string) {
+    if (this.awaiting) {
+      const { q, result } = this.awaiting;
+      this.awaiting = null;
+      q.resolve({ ...result, payload: line });
+      return;
+    }
     let m: { id?: number; ok?: boolean; result?: unknown; error?: string };
     try {
       m = JSON.parse(line);
@@ -164,7 +191,9 @@ export class PowerShellHost implements WindowsHost {
     if (!q) return;
     this.pending.delete(m.id!);
     clearTimeout(q.timer);
-    if (m.ok) q.resolve(m.result);
+    const result = m.result as Record<string, unknown> | undefined;
+    if (m.ok && result?.payload === true) this.awaiting = { q, result };
+    else if (m.ok) q.resolve(m.result);
     else q.reject(new Error(m.error ?? 'PowerShell helper error'));
   }
 
@@ -190,8 +219,9 @@ export class PowerShellHost implements WindowsHost {
     return { monitors: list(r.monitors as RawMonitor | RawMonitor[]), edids: list(r.edids as EdidInfo | EdidInfo[]) };
   }
 
-  copyScreen(rect: { x: number; y: number; width: number; height: number }, outW: number, outH: number, quality: number) {
-    return this.call<ScreenCopy>('copy', { ...rect, outW, outH, quality });
+  async grab(rect: { x: number; y: number; width: number; height: number }): Promise<ScreenGrab> {
+    const r = await this.call<{ width: number; height: number; stride: number; payload: string }>('grab', rect);
+    return { width: r.width, height: r.height, stride: r.stride, bgr: Buffer.from(r.payload, 'base64') };
   }
 
   async biosSerial() {
