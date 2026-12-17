@@ -1,0 +1,105 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/* Map the Vizzy design tokens into Tailwind so utilities read `bg-panel`, `text-text-2`, `border-line` … */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-line-3: var(--line-3);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-bg: var(--accent-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-err: var(--err);
+  --color-err-bg: var(--err-bg);
+  --color-ok: var(--ok);
+  --color-primary-bg: var(--primary-bg);
+  --color-primary-fg: var(--primary-fg);
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --text-s: var(--fs-s);
+  --text-s--line-height: var(--lh-s);
+  --text-m: var(--fs-m);
+  --text-m--line-height: var(--lh-m);
+  --text-l: var(--fs-l);
+  --text-l--line-height: var(--lh-l);
+  --radius-ctl: var(--r-ctl);
+  --radius-box: var(--r-box);
+}
+
+@layer base {
+  html { background: var(--bg); color: var(--text); }
+  body { margin: 0; font: var(--fw-regular) var(--fs-m) / var(--lh-m) var(--sans); background: var(--bg); color: var(--text); }
+  a { color: inherit; }
+  h1, h2, h3 { font-weight: var(--fw-strong); }
+  h2 { font-size: var(--fs-l); line-height: var(--lh-l); margin: 0 0 var(--sp-2); }
+  h3 { font-size: var(--fs-m); line-height: var(--lh-m); margin: var(--sp-6) 0 var(--sp-3); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+
+@layer components {
+  .sub { color: var(--text-2); font-size: var(--fs-s); line-height: var(--lh-s); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .banner { border-radius: var(--r-box); padding: var(--sp-3) var(--sp-4); margin: var(--sp-4) 0; font-size: var(--fs-s); border: 1px solid transparent; }
+  .banner.warn { background: var(--warn-bg); border-color: var(--warn); }
+  .banner.err { background: var(--err-bg); border-color: var(--err); }
+  .banner.info { background: var(--hover); border-color: var(--line-2); }
+  .note { font-size: var(--fs-s); color: var(--text-2); border-left: 3px solid var(--line-2); padding-left: var(--sp-3); margin: var(--sp-4) 0; }
+
+  .tbl { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
+  .tbl th, .tbl td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .tbl th { color: var(--text-2); font-weight: var(--fw-medium); }
+  .tbl caption { text-align: left; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--ctl-h); padding: 0 14px; border-radius: var(--r-ctl); border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; text-decoration: none; white-space: nowrap; }
+  .btn:hover { background: color-mix(in srgb, var(--raised), var(--text) 6%); }
+  .btn.primary { background: var(--primary-bg); color: var(--primary-fg); border-color: transparent; }
+  .btn.danger { background: var(--err-bg); color: var(--err); border-color: var(--err); }
+  .btn.link { background: transparent; border-color: transparent; padding: 0 6px; text-decoration: underline; }
+  .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+
+  .field { height: var(--ctl-h); border: 1px solid var(--line-3); border-radius: var(--r-ctl); background: var(--field); color: var(--text); padding: 0 8px; font: inherit; font-size: var(--fs-s); }
+  textarea.field { height: auto; padding: 6px 8px; }
+  .label { display: block; font-size: var(--fs-s); color: var(--text-2); margin-bottom: 4px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-box); padding: var(--sp-5); }
+
+  .pill { display: inline-flex; align-items: center; gap: 4px; border-radius: var(--r-pill); padding: 0 8px; font-size: 12px; line-height: 20px; border: 1px solid var(--line-2); color: var(--text-2); }
+  .pill.ok { border-color: var(--ok); color: var(--ok); }
+  .pill.warn { border-color: var(--warn); color: var(--warn); }
+  .pill.err { border-color: var(--err); color: var(--err); }
+
+  .lvl-error, .lvl-critical { color: var(--err); font-weight: var(--fw-strong); }
+  .lvl-warning { color: var(--warn); }
+
+  .cell { aspect-ratio: 16 / 9; border-radius: 2px; background: var(--raised); border: 1px solid var(--line); font-size: 11px; line-height: 13px; display: grid; place-items: center; text-align: center; cursor: pointer; color: var(--text-2); padding: 1px; overflow: hidden; }
+  .cell.err { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+  .cell.warn { background: var(--warn-bg); border-color: var(--warn); color: var(--warn); }
+  .cell.off { background: var(--bg); border-style: dashed; border-color: var(--line-3); }
+  .cell.legacy { background: repeating-linear-gradient(45deg, var(--raised), var(--raised) 4px, var(--hover) 4px, var(--hover) 8px); }
+  .cell.empty { background: transparent; border-style: dotted; cursor: default; }
+  .cell[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .skeleton { background: linear-gradient(90deg, var(--skeleton), var(--skeleton-hi), var(--skeleton)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; border-radius: var(--r-ctl); }
+  @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+  dialog.modal { margin: auto; max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line-2); border-radius: var(--r-box); padding: var(--sp-6); width: min(560px, calc(100vw - 32px)); background: var(--raised); color: var(--text); box-shadow: var(--shadow-sheet); }
+  dialog.modal::backdrop { background: var(--scrim); }
+
+  .dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: var(--fs-s); margin: var(--sp-3) 0; }
+  .dl dt { color: var(--text-2); }
+  .dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+}
+
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
