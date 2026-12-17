@@ -65,7 +65,8 @@ export class LinuxPlatform implements Platform {
     try {
       const all = Object.values(spec.policies);
       const policy = {
-        URLAllowlist: [...new Set(all.flatMap((p) => p.url_allowlist.map((u) => new URL(u).host)))],
+        // a page served from a host is allowed by host; a data: page (the wall setup pattern) by Chrome's scheme pattern
+        URLAllowlist: [...new Set(all.flatMap((p) => p.url_allowlist.map((u) => (u.startsWith('data:') ? 'data:*' : new URL(u).host))))],
         URLBlocklist: ['*'],
         DeveloperToolsAvailability: all.some((p) => p.devtools) ? 1 : 2,
         DownloadRestrictions: all.some((p) => p.downloads) ? 0 : 3,

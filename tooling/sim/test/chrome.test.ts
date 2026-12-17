@@ -20,8 +20,8 @@ test.skipIf(!chrome)('Chrome windows load the wall page, report it, send console
   }, 20000, 'both outputs loaded with no drift');
   await waitFor(async () => {
     const ev = await site.api('/events?limit=50', { as: site.admin });
-    return ev.body.items.some((e: any) => e.source === 'load' && /\/wall\/\?w=sim-wall&c=2&r=1/.test(e.message));
-  }, 10000, 'load event for 2:1');
+    return ev.body.items.some((e: any) => e.source === 'load' && /\/wall\/\?w=sim-wall&c=1&r=2/.test(e.message));
+  }, 10000, 'load event for 1:2');
   const node = [...site.nodes.values()][0]!;
   const cap = await node.desktop!.capture(node.supervisor.spec!.outputs[0]!, 320, 180);
   expect(cap).toMatchObject({ mime: 'image/jpeg', width: 320, height: 180 });

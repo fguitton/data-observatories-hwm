@@ -16,7 +16,9 @@ const site = await startSite({
   port: Number(env.SIM_PORT ?? 0),
   storeUrl: env.SIM_STORE,
   smtpUrl: env.SIM_SMTP_URL,
-  chrome: chromePath ? { path: chromePath, scale: env.SIM_CHROME_SCALE ? Number(env.SIM_CHROME_SCALE) : undefined, contentPort: Number(env.SIM_CONTENT_PORT ?? 8090) } : undefined,
+  // shuffled: the machines' windows hang in another order than the configuration lists them, so wall setup has a puzzle
+  // to solve (SIM_SHUFFLE=0 to line them up)
+  chrome: chromePath ? { path: chromePath, scale: env.SIM_CHROME_SCALE ? Number(env.SIM_CHROME_SCALE) : undefined, contentPort: Number(env.SIM_CONTENT_PORT ?? 8090), shuffle: env.SIM_SHUFFLE !== '0' } : undefined,
   config: { alertIntervalMs: 15000, consoleUrl: env.SIM_CONSOLE_URL ?? 'http://localhost:3000' }
 });
 site.hwm.startBackground();

@@ -33,18 +33,28 @@ export type SiteOptions = {
    * Run the nodes on real Chrome windows (DesktopPlatform) showing a local stand-in wall page, instead of the
    * virtual platform. The wall is laid out one row per node.
    */
-  chrome?: { path: string; scale?: number; contentPort?: number };
+  /**
+   * Real Chrome windows. Each machine's windows sit in a fixed column of the screen, its outputs stacked: where its
+   * panels "hang". With `shuffle`, machines hang in a different order from the one the configuration lists them in,
+   * as if the cabling were unknown, so the wall starts scrambled and wall setup has something to solve.
+   */
+  chrome?: { path: string; scale?: number; contentPort?: number; shuffle?: boolean };
 };
 
 /** `platform` is the virtual platform; in Chrome mode `desktop` drives real windows and the supervisor uses it. */
 export type SimNode = { id: string; keys: KeyPair; platform: SimPlatform; desktop: DesktopPlatform | null; supervisor: Supervisor; stateDir: string; up: boolean };
 
-export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number }) {
+export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number; stacked?: boolean }) {
   const w = (p: string, v: unknown) => {
     mkdirSync(join(dir, p, '..'), { recursive: true });
     writeFileSync(join(dir, p), stringify(v));
   };
   const outputs = [...o.nodes.flatMap((n) => n.connectors.map((c) => `${n.id}/${c}`)), ...o.legacy.flatMap((l) => Array.from({ length: l.displays }, (_, i) => `${l.id}/DP-${i + 1}`))];
+  // stacked: one column per machine with its screens one above the other, as in the observatory
+  const rowsStacked = Math.max(1, ...o.nodes.map((n) => n.connectors.length));
+  const stackedPositions: Record<string, string> = {};
+  o.nodes.forEach((n, i) => n.connectors.forEach((c, j) => (stackedPositions[`${i + 1}:${j + 1}`] = `${n.id}/${c}`)));
+  o.legacy.forEach((l, k) => (stackedPositions[`${o.nodes.length + k + 1}:1`] = `${l.id}/DP-1`));
   const cols = outputs.length;
   w('sites/sim-site.yaml', { id: 'sim-site', name: 'Simulated site', bridges: [{ id: 'sim-bridge', fingerprint: o.bridgeFp, segments: ['sim-lan'] }], stale_after_s: 60 });
   w('rooms/sim-room.yaml', {
@@ -65,11 +75,11 @@ export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerp
     id: 'sim-wall',
     room: 'sim-room',
     name: 'Simulated wall',
-    grid: { cols: o.wallCols ?? cols, rows: o.wallCols ? Math.ceil(outputs.length / o.wallCols) : 1 },
+    grid: o.stacked ? { cols: Math.max(2, o.nodes.length + o.legacy.length), rows: rowsStacked } : { cols: o.wallCols ?? cols, rows: o.wallCols ? Math.ceil(outputs.length / o.wallCols) : 1 },
     screen_px: { w: 1920, h: 1080 },
     url_template: `${o.contentOrigin ?? 'https://vizzy.example'}/wall/?w={wall}&c={c}&r={r}`,
     policy: 'wall-default',
-    positions: Object.fromEntries(outputs.map((out, i) => (o.wallCols ? [`${(i % o.wallCols) + 1}:${Math.floor(i / o.wallCols) + 1}`, out] : [`${i + 1}:1`, out])))
+    positions: o.stacked ? stackedPositions : Object.fromEntries(outputs.map((out, i) => (o.wallCols ? [`${(i % o.wallCols) + 1}:${Math.floor(i / o.wallCols) + 1}`, out] : [`${i + 1}:1`, out])))
   });
   for (const n of o.nodes) w(`nodes/${n.id}.yaml`, { id: n.id, site: 'sim-site', serial: `SN-${n.id}`, mac: macFor(n.id), segment: 'sim-lan', fingerprint: n.fingerprint, model: 'render-node-2024', outputs: n.connectors.map((c) => ({ connector: c, mode: '1920x1080@60' })), image_ring: 'ring-2' });
   for (const l of o.legacy)
@@ -112,7 +122,7 @@ export async function startSite(opts: SiteOptions = {}) {
   const content = opts.chrome ? startContentServer(opts.chrome.contentPort ?? 0) : null;
   writeDesiredState(desiredDir, {
     contentOrigin: content ? `http://127.0.0.1:${content.port}` : undefined,
-    wallCols: opts.chrome ? per : undefined,
+    stacked: !!opts.chrome,
     nodes: nodeKeys.map((n) => ({ id: n.id, fingerprint: fingerprint(n.keys.publicKey), connectors })),
     legacy: legacySims.map((l) => ({ id: l.id, port: l.sim.port, displays: 1 })),
     bridgeFp: fingerprint(bridgeKeys.publicKey),
@@ -159,8 +169,10 @@ export async function startSite(opts: SiteOptions = {}) {
   });
   await bridge.start();
 
-  for (const { id, keys } of nodeKeys) {
+  for (const [index, { id, keys }] of nodeKeys.entries()) {
     macToNode.set(macFor(id), id);
+    // where this machine's panels physically hang: its own column, or the next one round when shuffled
+    const column = opts.chrome?.shuffle && nodeKeys.length > 1 ? ((index + 1) % nodeKeys.length) + 1 : index + 1;
     const stateDir = join(dir, 'nodes', id);
     const entry = { id, keys, stateDir, up: true, desktop: null } as SimNode;
     entry.platform = new SimPlatform({
@@ -182,6 +194,7 @@ export async function startSite(opts: SiteOptions = {}) {
         mac: macFor(id),
         connectors,
         scale: opts.chrome.scale ?? 0.25,
+        place: (connector) => ({ c: column, r: connectors.indexOf(connector) + 1 }),
         imageVersion: '2026.12.1', // the ring's version, as the virtual platform reports
         onReboot: () => setTimeout(() => void entry.supervisor.coldBoot(), 1000),
         onPowerOff: () => {

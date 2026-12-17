@@ -21,6 +21,11 @@ export type DesktopPlatformOptions = {
   connectors: string[];
   /** Window size as a fraction of the output's mode, applied as Chrome's page zoom (default 0.25: 1920×1080 → 480×270). */
   scale?: number;
+  /**
+   * Where a connector's window goes, in wall cells: the physical place of its panel. By default the spec's c:r, so
+   * the windows follow the configuration; a fixed place makes them stay put whatever the configuration says.
+   */
+  place?: (connector: string) => { c: number; r: number } | null;
   /** Screen position of the wall's column 1, row 1 (default 40, 80). */
   origin?: { x: number; y: number };
   imageVersion?: string;
@@ -69,8 +74,9 @@ export class DesktopPlatform extends LinuxPlatform {
     this.setZoom(profile);
     // place by wall position; outputs not on a wall go in a row below
     const index = this.d.connectors.indexOf(o.connector);
-    const c = o.c ?? index + 1;
-    const r = o.r ?? 6;
+    const fixed = this.d.place?.(o.connector) ?? null;
+    const c = fixed?.c ?? o.c ?? index + 1;
+    const r = fixed?.r ?? o.r ?? 6;
     const x = this.origin.x + (c - 1) * (ww + 6);
     const y = this.origin.y + (r - 1) * (wh + TITLE_BAR + 6);
     return [

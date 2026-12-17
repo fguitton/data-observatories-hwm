@@ -1,7 +1,7 @@
 # OVE-HWM
 
 Hardware management for the Data Observatory's video walls: nodes, panels, projectors and the rooms they sit in.
-It replaces the hardware side of [next-ove](https://github.com/dsi-icl/next-ove). The design is in [docs/spec](docs/spec/README.md); live frames, which the spec does not cover, are in [docs/live-frames.md](docs/live-frames.md).
+It replaces the hardware side of [next-ove](https://github.com/dsi-icl/next-ove). The design is in [docs/spec](docs/spec/README.md); live frames and wall setup, which the spec does not cover, are in [docs/live-frames.md](docs/live-frames.md) and [docs/wall-setup.md](docs/wall-setup.md).
 
 This repository holds the software foundation. Everything runs and is tested without hardware, against simulated panels, nodes and legacy clients.
 
@@ -62,7 +62,7 @@ Open http://localhost:3000 and sign in as `admin@sim.example`. A wall's page dra
 Every device runs in the same process. The panels and projector are protocol simulators on local TCP ports, and the legacy node is a stand-in for the old client. The node supervisors run the real supervisor code on one of two platforms:
 
 - **Virtual** (default, `apps/supervisor/src/platform/sim.ts`): pretends to drive displays and browsers. No windows open; the tests use it.
-- **Chrome** (`SIM_CHROME=1`, `apps/supervisor/src/platform/desktop.ts`): one real Chrome window per output, driven over the DevTools pipe by the same code as the Linux node. Windows are tiled by wall position at a fifth of their size (`SIM_CHROME_SCALE`), and show a stand-in wall page served on port 8090 that logs to the console, so telemetry, identify, blank, reload and capture all work. It defaults to 2 nodes × 2 outputs (`SIM_NODES`, `SIM_OUTPUTS`). `SIM_CHROME` can also be the path to a Chrome or Chromium executable.
+- **Chrome** (`SIM_CHROME=1`, `apps/supervisor/src/platform/desktop.ts`): one real Chrome window per output, driven over the DevTools pipe by the same code as the Linux node. Windows are tiled by wall position at a fifth of their size (`SIM_CHROME_SCALE`), and show a stand-in wall page served on port 8090 that logs to the console, so telemetry, identify, blank, reload and capture all work. It defaults to 2 nodes × 2 outputs (`SIM_NODES`, `SIM_OUTPUTS`), each machine's screens stacked in one column as in the observatory. Machines hang in a different column from the one the configuration gives them (`SIM_SHUFFLE=0` turns this off), to try wall setup. `SIM_CHROME` can also be the path to a Chrome or Chromium executable.
 
 ```bash
 bun run sim:chrome
@@ -113,6 +113,7 @@ bun run lint
 ## Deviations from the spec
 
 - **Live frames.** Nodes send a small picture of each output when it changes, and a full-size one while someone holds a watch lease on it. The controller keeps the latest in memory and serves them (`GET /api/v1/frames`, `POST /api/v1/frames/watches`). The spec has no screen previews; next-ove had them, and only the nodes can take them. See [docs/live-frames.md](docs/live-frames.md).
+- **Wall setup.** An administrator places each machine's screens on a wall by eye: the screens show a code, a colour and their piece of one wall-wide picture, and the console moves machines until the picture is whole. The positions are saved in MongoDB (`wall_mappings`) and replace those of the desired state. The spec takes positions from the desired state only. See [docs/wall-setup.md](docs/wall-setup.md).
 - **Sign-in.** People sign in with an emailed code, implemented here rather than with better-auth. There is no second factor and no recovery account yet. Mail goes through SMTP when `HWM_SMTP_URL` is set, and a copy with its delivery result is kept in the store's outbox.
 - **Client certificates.** API clients are identified by a certificate subject that a trusted proxy puts in a header (`HWM_CLIENT_CERT_HEADER`). The controller does not terminate mTLS itself.
 - **Bridge mux.** Node sessions pass through the bridge without their own end-to-end TLS. Specs and operations are signed, so the bridge can read node frames but cannot forge them.

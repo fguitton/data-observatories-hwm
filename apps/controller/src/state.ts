@@ -77,8 +77,8 @@ export async function onNodeObserved(ctx: Ctx, node: string, observed: z.infer<t
     if (!legacy && observed.image_version !== spec.image.target_version) nodeDrift.push({ field: 'image_version', desired: spec.image.target_version, observed: observed.image_version });
     if (!legacy && doc.ack && doc.ack.generation < spec.generation) nodeDrift.push({ field: 'spec.generation', desired: spec.generation, observed: doc.ack.generation });
   } else if (ctx.topo?.nodes.has(node)) {
-    const { overrides } = await loadRuntime(ctx);
-    outs = nodeOutputs(ctx.topo, node, overrides);
+    const { overrides, setups } = await loadRuntime(ctx);
+    outs = nodeOutputs(ctx.topo, node, overrides, setups);
   }
   await setDrift(ctx, node, nodeDrift, at, { node });
   for (const o of outs) {
@@ -226,8 +226,8 @@ export async function outputState(ctx: Ctx, output: string): Promise<z.infer<typ
   if (!info) return null;
   const n = ctx.topo!.nodes.get(info.node)!;
   const doc = await getNodeDoc(ctx, info.node);
-  const { overrides } = await loadRuntime(ctx);
-  const want = nodeOutputs(ctx.topo!, info.node, overrides).find((x) => x.output === output)!;
+  const { overrides, setups } = await loadRuntime(ctx);
+  const want = nodeOutputs(ctx.topo!, info.node, overrides, setups).find((x) => x.output === output)!;
   const ob = doc.observed?.outputs.find((x) => x.output === output);
   const legacy = n.management === 'legacy';
   return {

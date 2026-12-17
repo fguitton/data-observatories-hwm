@@ -6,11 +6,11 @@ import type { z } from 'zod';
 
 import { type OperationIntent, OperationDialog } from '~/components/OperationDialog';
 import { Age, ErrorState, Loading, StaleBanner, StreamBadge } from '~/components/States';
-import { allowedKinds, canHold, type Kind } from '~/lib/access';
+import { allowedKinds, canHold, hasRole, type Kind } from '~/lib/access';
 import { formatDuration, formatTime, num, oldest, show } from '~/lib/format';
 import { useEventStream, useFrameWatch } from '~/lib/hooks';
 import type { OperationDraft, OperationT } from '~/lib/operations';
-import { allowedQuery, eventsPage, frameImageUrl, framesQuery, operationQuery, panelQuery, roomQuery, stateQuery, wallQuery } from '~/lib/queries';
+import { allowedQuery, eventsPage, meQuery, frameImageUrl, framesQuery, operationQuery, panelQuery, roomQuery, stateQuery, wallQuery } from '~/lib/queries';
 import { applyStateEvent, attentionFor, driftRows, moveSelection, parsePos, positionStatus, type StateEvent } from '~/lib/wall';
 
 export const Route = createFileRoute('/_app/walls/$wallId')({
@@ -68,6 +68,8 @@ function WallPage() {
   const [showScreens, setShowScreens] = useState(true);
   const allowed = useQuery(allowedQuery({ wall: wallId }));
   const [intent, setIntent] = useState<OperationIntent | null>(null);
+  const me = useQuery(meQuery);
+  const isAdmin = hasRole(me.data, ['administrator']);
 
   if (wall.isPending) return <Loading label="Loading wall" rows={6} />;
   if (wall.error) return <ErrorState error={wall.error} onRetry={() => wall.refetch()} />;
@@ -111,7 +113,7 @@ function WallPage() {
       <p className="sub">
         <Link to="/">Sites and rooms</Link> · {roomName} · {w.cols} × {w.rows} · {w.screen_px.w} × {w.screen_px.h} per screen
       </p>
-      {(roomKinds.has('room_power') || holdOk) && (
+      {(roomKinds.has('room_power') || holdOk || isAdmin) && (
         <div className="flex flex-wrap gap-2 my-4" role="group" aria-label="Room actions">
           {roomKinds.has('room_power') && (
             <>
@@ -126,6 +128,11 @@ function WallPage() {
           {holdOk && (
             <Link to="/schedule" search={{ wall: w.id }} className="btn">
               Hold on…
+            </Link>
+          )}
+          {isAdmin && (
+            <Link to="/walls/$wallId/setup" params={{ wallId: w.id }} className="btn">
+              Set up screen positions
             </Link>
           )}
         </div>

@@ -2,6 +2,7 @@
 import { canonicalJson, sha256Hex, signDocument, SPEC_SCHEMA, type BridgeSpec, type NodeSpec, type NodeSpecOutput } from '@ove/spec-schema';
 import type { Ctx } from './context';
 import { applyHolds, authoredTransitions } from './desired/schedule';
+import { patternUrl, type SetupDoc } from './setup-pattern';
 import { defaultPanelPort, type Topology } from './topology';
 import { iso } from './util';
 
@@ -25,7 +26,8 @@ export async function loadRuntime(ctx: Ctx) {
   const now = ctx.clock();
   const overrides = activeOverrides(await ctx.store.collection<Override>('overrides').find({}), now);
   const holds = await ctx.store.collection<HoldDoc>('holds').find({ ended_at: null, until: { $gt: iso(now) } });
-  return { overrides, holds };
+  const setups = await ctx.store.collection<SetupDoc>('wall_setups').find({});
+  return { overrides, holds, setups };
 }
 
 function imageFor(t: Topology, node: string) {
@@ -35,11 +37,13 @@ function imageFor(t: Topology, node: string) {
   return { target_version: ring.version, update_window: ring.update_window ?? null, rollback_after_s: t.state.images.rollback_after_s };
 }
 
-export function nodeOutputs(t: Topology, node: string, overrides: Override[]): NodeSpecOutput[] {
+export function nodeOutputs(t: Topology, node: string, overrides: Override[], setups: SetupDoc[] = []): NodeSpecOutput[] {
   const n = t.nodes.get(node)!;
+  const setup = setups.find((s) => s.machines.some((m) => m.node === node));
   return n.outputs.map((o) => {
     const id = `${node}/${o.connector}`;
     const info = t.outputs.get(id)!;
+    if (setup) return setupOutput(t, setup, node, id, o, overrides);
     const wall = info.wall ? t.walls.get(info.wall)! : null;
     const url = wall ? wall.url_template.replaceAll('{wall}', wall.id).replaceAll('{c}', String(info.c)).replaceAll('{r}', String(info.r)) : null;
     const outOfService = overrides.some((x) => x.kind === 'out_of_service' && (x.target === id || x.target === node));
@@ -59,10 +63,40 @@ export function nodeOutputs(t: Topology, node: string, overrides: Override[]): N
   });
 }
 
-export function deriveNodeSpec(t: Topology, node: string, overrides: Override[]): Omit<NodeSpec, 'generation' | 'issued_at' | 'signature'> {
-  const outputs = nodeOutputs(t, node, overrides);
+/** The browser policy of screens in wall setup: the pattern page and nothing else. */
+export const SETUP_POLICY = 'ove-hwm-setup';
+
+/** A screen of a machine in wall setup: the setup pattern at the admin's current guess, whatever it showed before. */
+function setupOutput(t: Topology, setup: SetupDoc, node: string, id: string, o: { connector: string; mode: string; rotation: number }, overrides: Override[]): NodeSpecOutput {
+  const wall = t.walls.get(setup.wall)!;
+  const pos = Object.entries(setup.draft).find(([, out]) => out === id)?.[0] ?? null;
+  const [c, r] = pos ? (pos.split(':').map(Number) as [number, number]) : [null, null];
+  const m = setup.machines.find((x) => x.node === node)!;
+  const blink = setup.flash?.node === node ? 6 : 0;
+  return {
+    output: id,
+    connector: o.connector,
+    mode: o.mode,
+    rotation: o.rotation,
+    wall: setup.wall,
+    c,
+    r,
+    // the flash counter is in the URL, so asking again makes the page load again and blink again
+    url: patternUrl({ cols: wall.grid.cols, rows: wall.grid.rows, c, r, code: m.code, label: `${node} · ${o.connector}`, hue: m.hue, blink }) + (blink ? `#${setup.flash!.n}` : ''),
+    profile: `out-${o.connector.toLowerCase()}`,
+    policy: SETUP_POLICY,
+    enabled: !overrides.some((x) => x.kind === 'out_of_service' && (x.target === id || x.target === node))
+  };
+}
+
+export function deriveNodeSpec(t: Topology, node: string, overrides: Override[], setups: SetupDoc[] = []): Omit<NodeSpec, 'generation' | 'issued_at' | 'signature'> {
+  const outputs = nodeOutputs(t, node, overrides, setups);
   const policies: NodeSpec['policies'] = {};
   for (const id of new Set(outputs.map((o) => o.policy).filter((p): p is string => !!p))) {
+    if (id === SETUP_POLICY) {
+      policies[id] = { url_allowlist: ['data:text/html'], devtools: false, downloads: false, extensions: false, password_manager: false, first_run_prompts: false };
+      continue;
+    }
     const p = t.state.policies.find((x) => x.id === id)!;
     policies[id] = { url_allowlist: p.url_allowlist, devtools: p.devtools_for_users, downloads: p.downloads, extensions: p.extensions, password_manager: p.password_manager, first_run_prompts: p.first_run_prompts };
   }
@@ -94,7 +128,8 @@ export function deriveBridgeSpec(
   overrides: Override[],
   holds: HoldDoc[],
   secrets: Map<string, string>,
-  now: Date
+  now: Date,
+  setups: SetupDoc[] = []
 ): Omit<BridgeSpec, 'generation' | 'issued_at' | 'signature'> {
   const site = t.bridges.get(bridge)!.site;
   const rooms = t.roomsOfSite(site);
@@ -104,7 +139,7 @@ export function deriveBridgeSpec(
     let legacy: BridgeSpec['nodes'][number]['legacy'] = null;
     if (n.management === 'legacy' && n.legacy) {
       refs.add(n.legacy.secret_ref);
-      const outs = nodeOutputs(t, n.id, overrides);
+      const outs = nodeOutputs(t, n.id, overrides, setups);
       legacy = {
         port: n.legacy.port,
         secret_ref: n.legacy.secret_ref,

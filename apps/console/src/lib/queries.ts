@@ -17,12 +17,14 @@ import {
   Site,
   StateSnapshot,
   Transition,
-  Wall
+  Wall,
+  WallMapping,
+  WallSetup
 } from '@ove/facility-api';
 import { queryOptions } from '@tanstack/react-query';
 import { z } from 'zod';
 
-import { get, getAll, getPage, type Query, seg } from './api';
+import { ApiError, get, getAll, getPage, type Query, seg } from './api';
 
 export const meQuery = queryOptions({
   queryKey: ['me'],
@@ -96,3 +98,28 @@ export const framesQuery = (wall: string) =>
 /** Image URL of an output's frame; `version` makes a new image a new URL, so the browser never shows an old one. */
 export const frameImageUrl = (output: string, version: number, size: 'preview' | 'full' = 'preview') =>
   `/api/v1/frames/${encodeURIComponent(output)}/image?${size === 'full' ? 'size=full&' : ''}v=${version}`;
+
+/** A wall's setup in progress, or null when there is none. Polled so two admins see each other's moves. */
+export const wallSetupQuery = (wall: string) =>
+  queryOptions({
+    queryKey: ['wall-setup', wall],
+    queryFn: async ({ signal }) => {
+      try {
+        return await get(`/walls/${seg(wall)}/setup`, WallSetup, undefined, signal);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    refetchInterval: 4000
+  });
+
+export const wallMappingQuery = (wall: string) =>
+  queryOptions({ queryKey: ['wall-mapping', wall], queryFn: ({ signal }) => get(`/walls/${seg(wall)}/mapping`, WallMapping, undefined, signal) });
+
+/** Frames of every output the user can read: machines in setup may not be on the wall yet. */
+export const allFramesQuery = queryOptions({
+  queryKey: ['frames', '*'],
+  queryFn: ({ signal }) => get('/frames', z.object({ items: z.array(Frame) }), undefined, signal),
+  refetchInterval: 3000
+});

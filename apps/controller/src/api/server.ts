@@ -3,7 +3,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
-  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
+  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, WallSetupDraft, WallSetupFlash, WallSetupStart, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
 } from '@ove/facility-api';
 import { RateLimiter } from '@ove/spec-schema';
 import { matches } from '@ove/store';
@@ -234,6 +234,50 @@ export function createApi(hwm: Hwm) {
       const page = await hwm.ops.list({ target, since }, q.cursor, q.limit);
       return json({ items: page.items.filter((op) => op.targets.every((t) => canRead(rd, ctx.topo?.footprint(t) ?? null))), next_cursor: page.next_cursor });
     });
+    // wall setup: placing machines' screens on a wall against a pattern on the screens (wall-setup.ts)
+    const readWall = async (id: string) => {
+      const rd = await reader();
+      if (!topo().walls.has(id) || !canRead(rd, topo().footprint(id))) throw new ApiError('not_found', `unknown wall ${id}`);
+    };
+    const setupCall = async <T>(f: () => Promise<T>) => {
+      try {
+        return await f();
+      } catch (e) {
+        throw opError(e);
+      }
+    };
+    r.on('GET', '/walls/{id}/mapping', async ({ id }) => {
+      await readWall(id);
+      return json(await setupCall(() => hwm.setups.mapping(id)));
+    });
+    r.on('GET', '/walls/{id}/setup', async ({ id }) => {
+      await readWall(id);
+      const s = await setupCall(() => hwm.setups.get(id));
+      if (!s) throw new ApiError('not_found', `wall ${id} is not in setup`);
+      return json(s);
+    });
+    r.on('POST', '/walls/{id}/setup', async ({ id }) => {
+      const body = parseOrThrow(WallSetupStart, (await readJson(req)) ?? {});
+      return json(await setupCall(() => hwm.setups.start(need(), id, body.from)), 201);
+    });
+    r.on('PUT', '/walls/{id}/setup', async ({ id }) => {
+      const body = parseOrThrow(WallSetupDraft, await readJson(req));
+      return json(await setupCall(() => hwm.setups.update(need(), id, body.draft, body.version)));
+    });
+    r.on('POST', '/walls/{id}/setup/flash', async ({ id }) => {
+      const body = parseOrThrow(WallSetupFlash, await readJson(req));
+      await setupCall(() => hwm.setups.flash(need(), id, body.node));
+      return new Response(null, { status: 204 });
+    });
+    r.on('POST', '/walls/{id}/setup/save', async ({ id }) => {
+      const body = parseOrThrow(z.object({ version: z.int() }), await readJson(req));
+      return json(await setupCall(() => hwm.setups.save(need(), id, body.version)));
+    });
+    r.on('DELETE', '/walls/{id}/setup', async ({ id }) => {
+      await setupCall(() => hwm.setups.cancel(need(), id));
+      return new Response(null, { status: 204 });
+    });
+
     // live frames: the latest picture of each output, from memory (docs/live-frames.md)
     r.on('GET', '/frames', async () => {
       const rd = await reader();

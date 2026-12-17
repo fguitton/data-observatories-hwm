@@ -11,6 +11,7 @@ import { commitSpec, deriveBridgeSpec, deriveNodeSpec, loadRuntime, type HoldDoc
 import { loadDesiredState, type FileSource, type LoadIssue } from './desired/loader';
 import { emitEvent } from './events';
 import { FrameStore } from './frames';
+import { effectiveState, WallSetups } from './wall-setup';
 import { Operations, OpError } from './operations';
 import { Sessions } from './sessions';
 import { Topology } from './topology';
@@ -24,12 +25,15 @@ export class Hwm {
   readonly bridgeActive = new Map<string, boolean>();
   /** Live frames, in memory only. */
   readonly frames: FrameStore;
+  /** Wall setup: placing each machine's screens on a wall, solved by an admin against a pattern on the screens. */
+  readonly setups: WallSetups;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
   private deriving: Promise<void> = Promise.resolve();
 
   constructor(readonly ctx: Ctx) {
     this.sessions = new Sessions(this);
     this.ops = new Operations(this);
+    this.setups = new WallSetups(this);
     this.frames = new FrameStore(ctx, { staleAfterMs: ctx.config.frameStaleAfterMs, watchMax: ctx.config.frameWatchMax, sendToNode: (node, m) => this.sessions.nodes.get(node)?.send(m) });
   }
 
@@ -41,24 +45,34 @@ export class Hwm {
       await emitEvent(ctx, { source: 'spec', level: 'error', message: `desired state ${src.revision} rejected: ${res.issues.length} issue(s); first: ${res.issues[0]!.file} ${res.issues[0]!.path} ${res.issues[0]!.message}` });
       return res;
     }
+    ctx.desired = res.state;
+    return this.rebuildTopology();
+  }
+
+  /**
+   * Builds the topology from the loaded configuration with each wall's saved screen positions (wall setup, stored
+   * in MongoDB) in place of its default ones. The topology generation rises whenever the result changes.
+   */
+  async rebuildTopology(): Promise<{ ok: true; generation: number; changed: boolean }> {
+    const ctx = this.ctx;
+    const state = await effectiveState(ctx, ctx.desired!);
     const kv = ctx.store.collection<{ _id: string; generation: number; hash: string; revision: string }>('kv');
-    const { revision, ...content } = res.state;
+    const { revision, ...content } = state;
     const hash = sha256Hex(canonicalJson(content));
     const prev = await kv.get('topology');
     const changed = !prev || prev.hash !== hash;
     const generation = changed ? (prev?.generation ?? 0) + 1 : prev.generation;
     await kv.put({ _id: 'topology', generation, hash, revision });
-    ctx.desired = res.state;
-    ctx.topo = new Topology(res.state, generation);
+    ctx.topo = new Topology(state, generation);
     this.frames.prune();
     // A small index for the ingest service, which does not read desired state itself.
     await ctx.store.collection<{ _id: string; walls: Record<string, string>; rooms: Record<string, string>; nodes: Record<string, string> }>('kv').put({
       _id: 'topology_index',
-      walls: Object.fromEntries(res.state.walls.map((w) => [w.id, w.room])),
-      rooms: Object.fromEntries(res.state.rooms.map((r) => [r.id, r.site])),
-      nodes: Object.fromEntries(res.state.nodes.map((n) => [n.id, n.site]))
+      walls: Object.fromEntries(state.walls.map((w) => [w.id, w.room])),
+      rooms: Object.fromEntries(state.rooms.map((r) => [r.id, r.site])),
+      nodes: Object.fromEntries(state.nodes.map((n) => [n.id, n.site]))
     });
-    if (changed) await emitEvent(ctx, { source: 'spec', level: 'info', message: `desired state ${revision} loaded as topology generation ${generation}` });
+    if (changed) await emitEvent(ctx, { source: 'spec', level: 'info', message: `configuration ${revision} loaded as topology generation ${generation}` });
     await this.rederive();
     return { ok: true, generation, changed };
   }
@@ -73,17 +87,17 @@ export class Hwm {
     const ctx = this.ctx;
     const t = ctx.topo;
     if (!t) return;
-    const { overrides, holds } = await loadRuntime(ctx);
+    const { overrides, holds, setups } = await loadRuntime(ctx);
     for (const n of t.nodes.values()) {
       if (n.management !== 'supervisor') continue;
-      const { spec, changed } = await commitSpec<NodeSpec>(ctx, 'node', n.id, deriveNodeSpec(t, n.id, overrides));
+      const { spec, changed } = await commitSpec<NodeSpec>(ctx, 'node', n.id, deriveNodeSpec(t, n.id, overrides, setups));
       if (changed) {
         await emitEvent(ctx, { source: 'spec', level: 'info', node: n.id, spec_generation: spec.generation, message: `node spec generation ${spec.generation} issued` });
         this.sessions.nodes.get(n.id)?.send({ type: 'node_spec', spec });
       }
     }
     for (const b of t.bridges.values()) {
-      const { spec, changed } = await commitSpec<BridgeSpec>(ctx, 'bridge', b.id, deriveBridgeSpec(t, b.id, overrides, holds, ctx.secrets, ctx.clock()));
+      const { spec, changed } = await commitSpec<BridgeSpec>(ctx, 'bridge', b.id, deriveBridgeSpec(t, b.id, overrides, holds, ctx.secrets, ctx.clock(), setups));
       if (changed) {
         await emitEvent(ctx, { source: 'spec', level: 'info', site: b.site, spec_generation: spec.generation, message: `bridge ${b.id} spec generation ${spec.generation} issued` });
         this.sessions.bridges.get(b.id)?.send({ type: 'bridge_spec', spec });

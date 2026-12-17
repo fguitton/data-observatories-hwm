@@ -8,6 +8,7 @@ export * from './events';
 export * from './people';
 export * from './requests';
 export * from './frames';
+export * from './setup';
 
 /** Route table: method, path, request and response schema names. The controller and the generated client both read it. */
 export const routes = {
@@ -25,6 +26,13 @@ export const routes = {
   series:           { method: 'GET',    path: '/series',                res: 'Series' },
   frames:           { method: 'GET',    path: '/frames',                res: '{ items: Frame[] }' },
   frameImage:       { method: 'GET',    path: '/frames/{output}/image', req: 'FrameImageQuery', res: 'image (ETag; If-None-Match → 304; x-frame-size says which size was served)' },
+  wallMapping:      { method: 'GET',    path: '/walls/{id}/mapping',    res: 'WallMapping' },
+  wallSetup:        { method: 'GET',    path: '/walls/{id}/setup',      res: 'WallSetup (404 when the wall is not in setup)' },
+  startWallSetup:   { method: 'POST',   path: '/walls/{id}/setup',      req: 'WallSetupStart', res: 'WallSetup' },
+  updateWallSetup:  { method: 'PUT',    path: '/walls/{id}/setup',      req: 'WallSetupDraft', res: 'WallSetup' },
+  flashWallSetup:   { method: 'POST',   path: '/walls/{id}/setup/flash', req: 'WallSetupFlash', res: '204' },
+  saveWallSetup:    { method: 'POST',   path: '/walls/{id}/setup/save', req: '{ version }', res: 'WallMapping' },
+  cancelWallSetup:  { method: 'DELETE', path: '/walls/{id}/setup',      res: '204' },
   watchFrames:      { method: 'POST',   path: '/frames/watches',        req: 'FrameWatchRequest', res: 'FrameWatch' },
   renewFrameWatch:  { method: 'PUT',    path: '/frames/watches/{id}',   req: 'FrameWatchRenew', res: 'FrameWatch' },
   endFrameWatch:    { method: 'DELETE', path: '/frames/watches/{id}',   res: '204' },

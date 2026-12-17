@@ -21,6 +21,7 @@ import { Route as AppOperationsRouteImport } from './routes/_app/operations'
 import { Route as AppPeopleRouteImport } from './routes/_app/people'
 import { Route as AppScheduleRouteImport } from './routes/_app/schedule'
 import { Route as AppWallsWallIdRouteImport } from './routes/_app/walls.$wallId'
+import { Route as AppWallsWallIdSetupRouteImport } from './routes/_app/walls.$wallId_.setup'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -81,6 +82,11 @@ const AppWallsWallIdRoute = AppWallsWallIdRouteImport.update({
   path: '/walls/$wallId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppWallsWallIdSetupRoute = AppWallsWallIdSetupRouteImport.update({
+  id: '/walls/$wallId_/setup',
+  path: '/walls/$wallId/setup',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -94,6 +100,7 @@ export interface FileRoutesByFullPath {
   '/people': typeof AppPeopleRoute
   '/schedule': typeof AppScheduleRoute
   '/walls/$wallId': typeof AppWallsWallIdRoute
+  '/walls/$wallId/setup': typeof AppWallsWallIdSetupRoute
 }
 export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
@@ -107,6 +114,7 @@ export interface FileRoutesByTo {
   '/schedule': typeof AppScheduleRoute
   '/': typeof AppIndexRoute
   '/walls/$wallId': typeof AppWallsWallIdRoute
+  '/walls/$wallId/setup': typeof AppWallsWallIdSetupRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -122,6 +130,7 @@ export interface FileRoutesById {
   '/_app/schedule': typeof AppScheduleRoute
   '/_app/': typeof AppIndexRoute
   '/_app/walls/$wallId': typeof AppWallsWallIdRoute
+  '/_app/walls/$wallId_/setup': typeof AppWallsWallIdSetupRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -137,6 +146,7 @@ export interface FileRouteTypes {
     | '/people'
     | '/schedule'
     | '/walls/$wallId'
+    | '/walls/$wallId/setup'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/sign-in'
@@ -150,6 +160,7 @@ export interface FileRouteTypes {
     | '/schedule'
     | '/'
     | '/walls/$wallId'
+    | '/walls/$wallId/setup'
   id:
     | '__root__'
     | '/_app'
@@ -164,6 +175,7 @@ export interface FileRouteTypes {
     | '/_app/schedule'
     | '/_app/'
     | '/_app/walls/$wallId'
+    | '/_app/walls/$wallId_/setup'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -257,6 +269,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppWallsWallIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/walls/$wallId_/setup': {
+      id: '/_app/walls/$wallId_/setup'
+      path: '/walls/$wallId/setup'
+      fullPath: '/walls/$wallId/setup'
+      preLoaderRoute: typeof AppWallsWallIdSetupRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -271,6 +290,7 @@ interface AppRouteChildren {
   AppScheduleRoute: typeof AppScheduleRoute
   AppIndexRoute: typeof AppIndexRoute
   AppWallsWallIdRoute: typeof AppWallsWallIdRoute
+  AppWallsWallIdSetupRoute: typeof AppWallsWallIdSetupRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -284,6 +304,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppScheduleRoute: AppScheduleRoute,
   AppIndexRoute: AppIndexRoute,
   AppWallsWallIdRoute: AppWallsWallIdRoute,
+  AppWallsWallIdSetupRoute: AppWallsWallIdSetupRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
