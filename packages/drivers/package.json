@@ -1,0 +1,7 @@
+{
+  "name": "@ove/drivers",
+  "version": "0.1.0",
+  "description": "LAN drivers for panels and nodes (Samsung MDC, PJLink class 1, Wake-on-LAN) with in-process simulators",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" }
+}
