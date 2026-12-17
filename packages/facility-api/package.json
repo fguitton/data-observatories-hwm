@@ -1,0 +1,9 @@
+{
+  "name": "@ove/facility-api",
+  "version": "1.0.0-draft.2",
+  "description": "OVE-HWM facility API v1: authoritative Zod 4 schemas and route table",
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./json-schema": "./dist/schema.json" },
+  "scripts": { "build": "bun run scripts/json-schema.ts" },
+  "peerDependencies": { "zod": "^4.6.0" }
+}
