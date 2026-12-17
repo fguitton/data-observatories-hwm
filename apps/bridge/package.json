@@ -1,0 +1,9 @@
+{
+  "name": "@ove/bridge",
+  "version": "0.1.0",
+  "description": "OVE-HWM site bridge: node transport, LAN drivers, panel reconciliation, local schedule (docs/spec/07-site-bridge.md)",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "start": "bun src/main.ts", "build": "bun build --compile src/main.ts --outfile dist/ove-hwm-bridge" },
+  "dependencies": { "@ove/drivers": "workspace:*", "@ove/legacy-adapter": "workspace:*", "@ove/spec-schema": "workspace:*" }
+}
