@@ -2,9 +2,10 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { KeyObject } from 'node:crypto';
+import type { MachineFacts } from '@ove/facility-api';
 import type { z } from 'zod';
 import {
-  canonicalJson, DeviceClient, encodeBinary, fingerprint, frameProblem, NodeSpec, OperationEnvelope, parseContextMarker, publicFromPrivate, RateLimiter, redactMessage, signDocument, verifyDocument,
+  canonicalJson, DeviceClient, encodeBinary, enrolmentCode, fingerprint, frameProblem, NodeSpec, OperationEnvelope, parseContextMarker, publicFromPrivate, RateLimiter, redactMessage, signDocument, verifyDocument,
   type ControllerMessage, type FieldAck, type FrameHeader, type NodeSpecOutput, type StepResult, type TelemetryBatch, type TelemetryRecord
 } from '@ove/spec-schema';
 import { TelemetryBuffer } from './buffer';
@@ -73,6 +74,7 @@ export class Supervisor {
       bootId: this.bootId,
       version: SUPERVISOR_VERSION,
       cachedGeneration: () => this.spec?.generation ?? null,
+      facts: () => this.facts(),
       onMessage: (m) => this.onMessage(m),
       onConnected: (c) => {
         // watches belong to the session: the controller sends them again after a reconnect
@@ -94,6 +96,15 @@ export class Supervisor {
   private iso() {
     return this.now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   }
+  /** The machine's facts, sent with every hello; a platform that cannot tell sends none. */
+  private facts(): MachineFacts | null {
+    try {
+      return this.o.platform.facts();
+    } catch (e) {
+      console.error('[supervisor] machine facts:', e);
+      return null;
+    }
+  }
   get fingerprint() {
     return fingerprint(publicFromPrivate(this.o.privateKey));
   }
@@ -108,7 +119,7 @@ export class Supervisor {
       await this.o.platform.apply(cached, null);
     } else {
       this.enrolled = false;
-      await this.o.platform.showNotEnrolled({ serial: this.o.platform.serial, mac: this.o.platform.mac, fingerprint: this.fingerprint });
+      await this.o.platform.showNotEnrolled({ node: this.o.id, code: enrolmentCode(this.fingerprint), serial: this.o.platform.serial, mac: this.o.platform.mac, fingerprint: this.fingerprint });
       if (cached) this.record({ source: 'kernel', level: 'error', message: 'cached spec failed its signature or schema check; treated as none', connector: null });
     }
     this.client.start();

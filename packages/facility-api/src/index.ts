@@ -9,6 +9,7 @@ export * from './people';
 export * from './requests';
 export * from './frames';
 export * from './setup';
+export * from './enrolment';
 
 /** Route table: method, path, request and response schema names. The controller and the generated client both read it. */
 export const routes = {
@@ -33,6 +34,12 @@ export const routes = {
   flashWallSetup:   { method: 'POST',   path: '/walls/{id}/setup/flash', req: 'WallSetupFlash', res: '204' },
   saveWallSetup:    { method: 'POST',   path: '/walls/{id}/setup/save', req: '{ version }', res: 'WallMapping' },
   cancelWallSetup:  { method: 'DELETE', path: '/walls/{id}/setup',      res: '204' },
+  enrolments:       { method: 'GET',    path: '/enrolments',            res: '{ items: Enrolment[] }' },
+  approveEnrolment: { method: 'POST',   path: '/enrolments/{fingerprint}/approve', req: 'EnrolmentApprove', res: 'EnrolledMachine' },
+  refuseEnrolment:  { method: 'POST',   path: '/enrolments/{fingerprint}/refuse',  res: 'Enrolment' },
+  forgetEnrolment:  { method: 'DELETE', path: '/enrolments/{fingerprint}', res: '204' },
+  machines:         { method: 'GET',    path: '/machines',              res: '{ items: EnrolledMachine[] }' },
+  unenrolMachine:   { method: 'DELETE', path: '/machines/{id}',         res: '204' },
   watchFrames:      { method: 'POST',   path: '/frames/watches',        req: 'FrameWatchRequest', res: 'FrameWatch' },
   renewFrameWatch:  { method: 'PUT',    path: '/frames/watches/{id}',   req: 'FrameWatchRenew', res: 'FrameWatch' },
   endFrameWatch:    { method: 'DELETE', path: '/frames/watches/{id}',   res: '204' },

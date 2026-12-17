@@ -1,5 +1,6 @@
 // The device side of a session: connect, prove the key, reconnect with back-off and jitter.
 import type { KeyObject } from 'node:crypto';
+import type { MachineFacts } from '@ove/facility-api';
 import { authPayload, ControllerMessage, type DeviceMessage } from './protocol';
 import { exportPublicPem, publicFromPrivate, signBytes } from './signing';
 
@@ -11,6 +12,8 @@ export type DeviceClientOptions = {
   bootId: string;
   version: string;
   cachedGeneration: () => number | null;
+  /** Sent with hello so a machine that is not enrolled can be recognised and approved. */
+  facts?: () => MachineFacts | null;
   onMessage: (m: ControllerMessage) => void;
   onConnected?: (connected: boolean) => void;
   /** Non-protocol frames on the same socket (the bridge's multiplexed node streams). */
@@ -92,7 +95,7 @@ export class DeviceClient {
       if (!parsed.success) return;
       const m = parsed.data;
       if (m.type === 'challenge') {
-        this.send({ type: 'hello', kind: this.o.kind, id: this.o.id, public_key: exportPublicPem(publicFromPrivate(this.o.privateKey)), boot_id: this.o.bootId, version: this.o.version, schemas: [1], cached_generation: this.o.cachedGeneration() });
+        this.send({ type: 'hello', kind: this.o.kind, id: this.o.id, public_key: exportPublicPem(publicFromPrivate(this.o.privateKey)), boot_id: this.o.bootId, version: this.o.version, schemas: [1], cached_generation: this.o.cachedGeneration(), ...(this.o.facts?.() ? { facts: this.o.facts()! } : {}) });
         this.send({ type: 'auth', signature: signBytes(this.o.privateKey, authPayload(this.o.id, m.nonce)) });
         return;
       }

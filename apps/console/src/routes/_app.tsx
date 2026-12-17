@@ -22,7 +22,7 @@ export const Route = createFileRoute('/_app')({
 });
 
 interface NavItem {
-  to: '/' | '/schedule' | '/events' | '/alerts' | '/operations' | '/people' | '/connections' | '/clients' | '/audit';
+  to: '/' | '/schedule' | '/events' | '/alerts' | '/operations' | '/people' | '/machines' | '/connections' | '/clients' | '/audit';
   label: string;
   show: (me: MeT | undefined) => boolean;
 }
@@ -34,6 +34,7 @@ const NAV: NavItem[] = [
   { to: '/alerts', label: 'Alerts', show: () => true },
   { to: '/operations', label: 'Operations', show: () => true },
   { to: '/people', label: 'People and grants', show: (me) => hasRole(me, ['administrator']) },
+  { to: '/machines', label: 'Machines', show: (me) => hasRole(me, ['administrator']) },
   { to: '/connections', label: 'Connections', show: () => true },
   { to: '/clients', label: 'Clients', show: (me) => hasRole(me, ['administrator']) },
   { to: '/audit', label: 'Audit', show: (me) => hasRole(me, ['engineer', 'administrator']) }

@@ -17,6 +17,8 @@ export type DesktopPlatformOptions = {
   profilesDir: string;
   serial: string;
   mac: string;
+  /** Host name reported for enrolment (default: this computer's). */
+  hostname?: string;
   /** The connectors this node pretends to have, e.g. DP-1…DP-4. */
   connectors: string[];
   /** Window size as a fraction of the output's mode, applied as Chrome's page zoom (default 0.25: 1920×1080 → 480×270). */
@@ -62,6 +64,12 @@ export class DesktopPlatform extends LinuxPlatform {
 
   protected override connectors() {
     return new Set(this.d.connectors);
+  }
+
+  /** Several simulated machines share this computer: each reports its own name, and its windows as its screens. */
+  override facts() {
+    const f = super.facts();
+    return { ...f, hostname: this.d.hostname ?? f.hostname, model: f.model ?? 'Desktop Chrome', monitors: f.monitors.map((m) => ({ ...m, mode: m.mode ?? '1920x1080@60' })) };
   }
 
   private size(o: NodeSpecOutput) {

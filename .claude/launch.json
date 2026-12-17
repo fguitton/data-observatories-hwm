@@ -16,6 +16,22 @@
       "port": 8080
     },
     {
+      "name": "sim-enrolment",
+      "runtimeExecutable": "bun",
+      "runtimeArgs": [
+        "tooling/sim/src/main.ts"
+      ],
+      "env": {
+        "SIM_PORT": "8080",
+        "SIM_STORE": "mongodb://127.0.0.1:27017/ove_hwm_sim",
+        "SIM_SMTP_URL": "smtp://127.0.0.1:1025",
+        "SIM_CHROME": "1",
+        "SIM_NODES": "3",
+        "SIM_UNENROLLED": "1"
+      },
+      "port": 8080
+    },
+    {
       "name": "console",
       "runtimeExecutable": "bun",
       "runtimeArgs": [

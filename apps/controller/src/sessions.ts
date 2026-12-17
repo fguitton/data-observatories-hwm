@@ -1,4 +1,5 @@
-// Device sessions. Nodes and bridges prove their enrolled key (fingerprint in Git) by signing a nonce.
+// Device sessions. Nodes and bridges prove their key by signing a nonce. A node whose key is not enrolled waits on
+// its session for an administrator to approve it (enrolment.ts).
 // Nodes behind a bridge arrive as streams multiplexed on the bridge's own session; the bridge never reads them.
 import { randomBytes } from 'node:crypto';
 import { authPayload, ControllerMessage, decodeBinary, DeviceMessage, fingerprint, FrameHeader, frameProblem, importPublicPem, MuxFrame, unmuxBinary, verifyBytes } from '@ove/spec-schema';
@@ -45,6 +46,9 @@ export class Sessions {
     const ctx = this.hwm.ctx;
     const nonce = randomBytes(24).toString('base64url');
     let hello: Extract<DeviceMessage, { type: 'hello' }> | null = null;
+    /** Set when a node's key is not enrolled: after it proves the key, it waits for approval. */
+    let unenrolled: string | null = null;
+    let waiting: { promote: () => Promise<void>; close: (reason: string) => void } | null = null;
     let session: DeviceSession | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
     const streams = new Map<string, Handlers>();
@@ -103,31 +107,45 @@ export class Sessions {
           const t = ctx.topo;
           if (!t) return reject('controller has no desired state');
           let enrolled: string | undefined;
-          if (m.kind === 'node') {
-            const n = t.nodes.get(m.id);
-            if (!n || n.management !== 'supervisor') return reject('not enrolled');
-            enrolled = n.fingerprint;
-            if (ch.viaBridge && t.bridges.get(ch.viaBridge)?.site !== n.site) return reject('wrong site');
-          } else {
-            if (ch.viaBridge) return reject('bridges connect directly');
-            enrolled = t.bridges.get(m.id)?.fingerprint;
-          }
           let fp: string;
           try {
             fp = fingerprint(importPublicPem(m.public_key));
           } catch {
             return reject('bad key');
           }
-          if (!enrolled || fp !== enrolled) return reject('not enrolled');
           if (!m.schemas.includes(1)) return reject('no supported spec schema');
+          if (m.kind === 'node') {
+            const n = t.nodes.get(m.id);
+            if (n && ch.viaBridge && t.bridges.get(ch.viaBridge)?.site !== n.site) return reject('wrong site');
+            // not known, or known with another key (re-imaged or replaced): it may wait for enrolment
+            if (!n || n.management !== 'supervisor' || n.fingerprint !== fp) unenrolled = fp;
+          } else {
+            if (ch.viaBridge) return reject('bridges connect directly');
+            enrolled = t.bridges.get(m.id)?.fingerprint;
+            if (!enrolled || fp !== enrolled) return reject('not enrolled');
+          }
           return;
         }
         if (m.type === 'auth' && hello) {
           if (!verifyBytes(importPublicPem(hello.public_key), authPayload(hello.id, nonce), m.signature)) return reject('bad signature');
-          session = await this.register(hello, ch);
-          timer = setInterval(() => session && send({ type: 'ping', t: Date.now() }), PING_MS);
-          return;
+          const start = async () => {
+            session = await this.register(hello!, ch);
+            timer = setInterval(() => session && send({ type: 'ping', t: Date.now() }), PING_MS);
+          };
+          if (unenrolled) {
+            if (waiting) return;
+            const fp = unenrolled;
+            const w = { promote: start, close: (reason: string) => ch.close(reason) };
+            const r = await this.hwm.enrolments.arrived(hello, fp, ch, w);
+            if (r !== 'waiting') return reject(r === 'refused' ? 'enrolment refused' : 'too many machines waiting for enrolment');
+            waiting = w;
+            // the session stays open: approval starts it at once
+            send({ type: 'reject', reason: 'not enrolled' });
+            return;
+          }
+          return start();
         }
+        if (waiting) return;
         return reject('expected hello and auth');
       }
       await this.onDeviceMessage(session, m);
@@ -164,6 +182,7 @@ export class Sessions {
       },
       closed: () => {
         if (timer) clearInterval(timer);
+        if (waiting && unenrolled) this.hwm.enrolments.left(unenrolled, waiting);
         for (const s of streams.values()) s.closed();
         streams.clear();
         if (session) this.unregister(session).catch((e) => console.error('[sessions]', e));

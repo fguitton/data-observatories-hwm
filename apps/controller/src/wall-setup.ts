@@ -6,6 +6,7 @@ import type { WallMapping, WallSetup } from '@ove/facility-api';
 import type { DesiredState } from '@ove/spec-schema';
 import { actorOf, audit, can, type Principal } from './access';
 import type { Ctx } from './context';
+import { withMachines } from './enrolment';
 import { emitEvent } from './events';
 import type { Hwm } from './hwm';
 import { OpError } from './operations';
@@ -23,7 +24,8 @@ const setups = (ctx: Ctx) => ctx.store.collection<SetupDoc>('wall_setups');
  * gone, or outside the wall's grid, are dropped; a screen placed on a wall by setup leaves any default position it
  * had on another wall.
  */
-export async function effectiveState(ctx: Ctx, desired: DesiredState): Promise<DesiredState> {
+export async function effectiveState(ctx: Ctx, configured: DesiredState): Promise<DesiredState> {
+  const desired = await withMachines(ctx, configured);
   const saved = await mappings(ctx).find({});
   if (!saved.length) return desired;
   const outputs = new Set(desired.nodes.flatMap((n) => n.outputs.map((o) => `${n.id}/${o.connector}`)));

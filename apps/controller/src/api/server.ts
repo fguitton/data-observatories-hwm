@@ -3,7 +3,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import {
-  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, WallSetupDraft, WallSetupFlash, WallSetupStart, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
+  API_VERSION, ClientPatch, ClientRequest, EventQuery, FrameImageQuery, EnrolmentApprove, WallSetupDraft, WallSetupFlash, WallSetupStart, FrameQuery, FrameWatchRenew, FrameWatchRequest, GrantRequest, HoldRequest, OperationKind, OperationRequest, PACKAGE_VERSION, PersonPatch, PersonRequest, ScheduleQuery, SeriesQuery, TokenRequest
 } from '@ove/facility-api';
 import { RateLimiter } from '@ove/spec-schema';
 import { matches } from '@ove/store';
@@ -275,6 +275,23 @@ export function createApi(hwm: Hwm) {
     });
     r.on('DELETE', '/walls/{id}/setup', async ({ id }) => {
       await setupCall(() => hwm.setups.cancel(need(), id));
+      return new Response(null, { status: 204 });
+    });
+
+    // enrolment: machines with a key no node is enrolled with, waiting for an administrator (enrolment.ts)
+    r.on('GET', '/enrolments', async () => json({ items: await setupCall(() => hwm.enrolments.list(need())) }));
+    r.on('POST', '/enrolments/{id}/approve', async ({ id }) => {
+      const body = parseOrThrow(EnrolmentApprove, (await readJson(req)) ?? {});
+      return json(await setupCall(() => hwm.enrolments.approve(need(), id, body)), 201);
+    });
+    r.on('POST', '/enrolments/{id}/refuse', async ({ id }) => json(await setupCall(() => hwm.enrolments.refuse(need(), id))));
+    r.on('DELETE', '/enrolments/{id}', async ({ id }) => {
+      await setupCall(() => hwm.enrolments.forget(need(), id));
+      return new Response(null, { status: 204 });
+    });
+    r.on('GET', '/machines', async () => json({ items: await setupCall(() => hwm.enrolments.machines(need())) }));
+    r.on('DELETE', '/machines/{id}', async ({ id }) => {
+      await setupCall(() => hwm.enrolments.unenrol(need(), id));
       return new Response(null, { status: 204 });
     });
 

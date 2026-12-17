@@ -1,8 +1,9 @@
 // A virtual node for CI and the simulated site: outputs, a test page that logs, throws and crashes on cue.
+import type { MachineFacts } from '@ove/facility-api';
 import type { z } from 'zod';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import { solidRaster, type Raster } from '../frames';
-import type { HostMetrics, Platform, RawRecord } from './types';
+import type { HostMetrics, NotEnrolledInfo, Platform, RawRecord } from './types';
 
 type OutputSim = { connector: string; present: boolean; mode: string | null; url: string | null; running: boolean; loaded: boolean; crashes: number[]; last_error: string | null; blanked: boolean; identifyUntil: number; loadTimer?: ReturnType<typeof setTimeout> };
 
@@ -13,6 +14,8 @@ export type SimPlatformOptions = {
   serial: string;
   mac: string;
   connectors: string[];
+  /** Host name reported for enrolment. */
+  hostname?: string;
   imageVersion?: string;
   loadDelayMs?: number;
   metrics?: Partial<HostMetrics>;
@@ -29,7 +32,7 @@ export class SimPlatform implements Platform {
   metricsValue: HostMetrics;
   /** Fields whose apply fails, e.g. `outputs.DP-2` (fault tests). */
   failApply = new Set<string>();
-  notEnrolledShown: { serial: string; mac: string; fingerprint: string } | null = null;
+  notEnrolledShown: NotEnrolledInfo | null = null;
   rebooting = false;
   off = false;
   events: string[] = [];
@@ -190,7 +193,17 @@ export class SimPlatform implements Platform {
     this.off = true;
     this.o.onPowerOff?.();
   }
-  async showNotEnrolled(info: { serial: string; mac: string; fingerprint: string }) {
+  facts(): MachineFacts {
+    return {
+      hostname: this.o.hostname ?? 'sim-host',
+      serial: this.serial,
+      macs: [this.mac],
+      model: 'Simulated render node',
+      os: 'sim',
+      monitors: [...this.outs.keys()].map((connector, i) => ({ connector, mode: '1920x1080@60', bounds: { x: 0, y: i * 1080, w: 1920, h: 1080 }, edid: { make: 'SAM', model: 'QM55C', serial: `SIM${this.serial}${i}` } }))
+    };
+  }
+  async showNotEnrolled(info: NotEnrolledInfo) {
     this.notEnrolledShown = info;
   }
 

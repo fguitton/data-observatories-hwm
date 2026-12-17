@@ -1,13 +1,15 @@
 // Node supervisor entry point: runs as an unprivileged systemd service with no listening port.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { exportPrivatePem, fingerprint, generateKeys, importPrivatePem, importPublicPem, publicFromPrivate } from '@ove/spec-schema';
+import { hostname } from 'node:os';
+import { enrolmentCode, exportPrivatePem, fingerprint, generateKeys, importPrivatePem, importPublicPem, nodeIdFromHostname, publicFromPrivate } from '@ove/spec-schema';
 import { LinuxPlatform } from './platform/linux';
 import { Supervisor } from './supervisor';
 
 const env = process.env;
 const keyPath = env.OVE_NODE_KEY ?? '/var/lib/ove/identity/node.pem';
-// First boot: create the node key (TPM-sealed in production; see README). The fingerprint goes on the Not enrolled screen.
+// First boot: create the node key (TPM-sealed in production; see README). Its short code goes on the screens until an
+// administrator enrols the machine in the console.
 if (!existsSync(keyPath)) {
   mkdirSync(dirname(keyPath), { recursive: true });
   writeFileSync(keyPath, exportPrivatePem(generateKeys().privateKey), { mode: 0o600 });
@@ -24,7 +26,8 @@ const platform = new LinuxPlatform({
   mac: read(`/sys/class/net/${env.OVE_NIC ?? 'eth0'}/address`, '00:00:00:00:00:00')
 });
 const sup = new Supervisor({
-  id: env.OVE_NODE_ID ?? read('/etc/hostname', 'unknown'),
+  // the same settings on every machine: the node id is the host name unless set
+  id: env.OVE_NODE_ID ?? nodeIdFromHostname(hostname()),
   privateKey,
   controllerKey: importPublicPem(readFileSync(env.OVE_CONTROLLER_KEY ?? '/etc/ove/controller.pub.pem', 'utf8')),
   url: env.OVE_SESSION_URL ?? 'ws://ove-bridge.local:8443/node',
@@ -33,5 +36,6 @@ const sup = new Supervisor({
   stateDir: env.OVE_STATE ?? '/var/lib/ove/state',
   bootId: read('/proc/sys/kernel/random/boot_id', crypto.randomUUID())
 });
-console.log(`[supervisor] ${fingerprint(publicFromPrivate(privateKey))}`);
+const fp = fingerprint(publicFromPrivate(privateKey));
+console.log(`[supervisor] key ${fp} (enrolment code ${enrolmentCode(fp)})`);
 await sup.start();

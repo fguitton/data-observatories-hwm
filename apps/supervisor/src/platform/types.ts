@@ -1,3 +1,4 @@
+import type { MachineFacts } from '@ove/facility-api';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import type { z } from 'zod';
 import type { Raster } from '../frames';
@@ -10,6 +11,9 @@ export type RawRecord = {
   connector: string | null;
   time?: string;
 };
+
+/** Shown on the screens of a machine that is not enrolled; `code` is matched with the console. */
+export type NotEnrolledInfo = { node: string; code: string; serial: string; mac: string; fingerprint: string };
 
 export type HostMetrics = { uptime_s: number | null; cpu_pct: number | null; mem_pct: number | null; temp_c: number | null; disk_free_pct: number | null; clock_offset_ms: number | null };
 
@@ -35,6 +39,8 @@ export interface Platform {
   screen(o: NodeSpecOutput): Promise<Raster>;
   reboot(): Promise<void>;
   powerOff(): Promise<void>;
-  showNotEnrolled(info: { serial: string; mac: string; fingerprint: string }): Promise<void>;
+  /** What the machine says about itself when it connects, so an administrator can enrol it. */
+  facts(): MachineFacts;
+  showNotEnrolled(info: NotEnrolledInfo): Promise<void>;
   onRecord(cb: (r: RawRecord) => void): void;
 }

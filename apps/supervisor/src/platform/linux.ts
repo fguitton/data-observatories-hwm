@@ -4,13 +4,16 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statfsSync, writeFileSync } from 'node:fs';
+import { hostname, release, type } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type { z } from 'zod';
+import type { MachineFacts } from '@ove/facility-api';
 import type { FieldAck, NodeSpec, NodeSpecOutput, ObservedOutput } from '@ove/spec-schema';
 import { CdpPipe, type CdpEvent } from './cdp';
 import { decodePpm, type Raster } from '../frames';
-import type { HostMetrics, Platform, RawRecord } from './types';
+import { parseEdid } from './edid';
+import type { HostMetrics, NotEnrolledInfo, Platform, RawRecord } from './types';
 
 export type LinuxPlatformOptions = {
   chromium: string; // e.g. /usr/bin/chromium
@@ -112,6 +115,40 @@ export class LinuxPlatform implements Platform {
   /** Writes the managed Chromium policy the browsers read at start. */
   protected writePolicy(text: string) {
     writeFileSync(this.o.policyFile, text);
+  }
+
+  /** The machine as it describes itself for enrolment: DMI, network card, and each connected screen's EDID. */
+  facts(): MachineFacts {
+    const dmi = (f: string) => {
+      try {
+        return readFileSync(join('/sys/class/dmi/id', f), 'utf8').trim() || null;
+      } catch {
+        return null;
+      }
+    };
+    const vendor = dmi('sys_vendor');
+    const product = dmi('product_name');
+    const drm = (connector: string, f: string): Buffer | null => {
+      try {
+        const d = readdirSync('/sys/class/drm').find((x) => x.endsWith(`-${connector}`));
+        return d ? readFileSync(join('/sys/class/drm', d, f)) : null;
+      } catch {
+        return null;
+      }
+    };
+    const monitors = [...this.connectors()].sort().map((connector) => {
+      const mode = drm(connector, 'modes')?.toString('utf8').split('\n')[0]?.trim();
+      const edid = drm(connector, 'edid');
+      return { connector, mode: mode && /^\d+x\d+$/.test(mode) ? `${mode}@60` : null, bounds: null, edid: edid && edid.length ? parseEdid(edid) : null };
+    });
+    return {
+      hostname: hostname(),
+      serial: this.serial === 'unknown' ? null : this.serial,
+      macs: this.mac === '00:00:00:00:00:00' ? [] : [this.mac],
+      model: [vendor, product].filter(Boolean).join(' ') || null,
+      os: `${type()} ${release()}`,
+      monitors
+    };
   }
 
   /** DRM connectors reported as connected: /sys/class/drm/card*-<connector>/status. */
@@ -405,10 +442,12 @@ export class LinuxPlatform implements Platform {
   async powerOff() {
     spawn('systemctl', ['poweroff'], { stdio: 'ignore', detached: true });
   }
-  async showNotEnrolled(info: { serial: string; mac: string; fingerprint: string }) {
-    const first = [...this.connectors()].sort()[0];
-    if (!first) return;
-    const html = `<!doctype html><meta charset=utf-8><body style="margin:0;display:grid;place-items:center;height:100vh;background:#111;color:#eee;font:2.4vh system-ui"><div><h1>Not enrolled</h1><p>Serial <b>${info.serial}</b></p><p>MAC <b>${info.mac}</b></p><p>Fingerprint<br><code style="font-size:2vh">${info.fingerprint}</code></p><p>Add this node to the desired-state repository to enrol it.</p></div>`;
-    await this.restart({ output: `local/${first}`, connector: first, mode: '1920x1080@60', rotation: 0, wall: null, c: null, r: null, url: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), profile: 'not-enrolled', policy: null, enabled: true });
+  /** Every screen shows the enrolment code, large, so an administrator can match the machine in the console. */
+  async showNotEnrolled(info: NotEnrolledInfo) {
+    for (const connector of [...this.connectors()].sort()) {
+      const html = `<!doctype html><meta charset=utf-8><body style="margin:0;display:grid;place-items:center;height:100vh;background:#111;color:#eee;font:2.4vh system-ui;text-align:center"><div><p style="margin:0;opacity:.7">Waiting for enrolment</p><p style="margin:.2em 0;font:700 22vh ui-monospace,monospace;letter-spacing:.05em">${info.code}</p><p style="font-size:4vh;margin:0"><b>${info.node}</b> · ${connector}</p><p style="opacity:.7">Approve this machine in the OVE-HWM console, under Machines, by this code.</p><p style="opacity:.5;font-size:1.8vh">Serial ${info.serial} · MAC ${info.mac}<br><code>${info.fingerprint}</code></p></div>`;
+      await this.restart({ output: `local/${connector}`, connector, mode: '1920x1080@60', rotation: 0, wall: null, c: null, r: null, url: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), profile: `not-enrolled-${connector}`, policy: null, enabled: true });
+    }
   }
+
 }

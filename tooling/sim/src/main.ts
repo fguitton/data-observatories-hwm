@@ -16,6 +16,8 @@ const site = await startSite({
   port: Number(env.SIM_PORT ?? 0),
   storeUrl: env.SIM_STORE,
   smtpUrl: env.SIM_SMTP_URL,
+  // the last SIM_UNENROLLED nodes start unenrolled and wait for approval in the console
+  unenrolled: Number(env.SIM_UNENROLLED ?? 0),
   // shuffled: the machines' windows hang in another order than the configuration lists them, so wall setup has a puzzle
   // to solve (SIM_SHUFFLE=0 to line them up)
   chrome: chromePath ? { path: chromePath, scale: env.SIM_CHROME_SCALE ? Number(env.SIM_CHROME_SCALE) : undefined, contentPort: Number(env.SIM_CONTENT_PORT ?? 8090), shuffle: env.SIM_SHUFFLE !== '0' } : undefined,

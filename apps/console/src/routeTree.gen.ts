@@ -17,6 +17,7 @@ import { Route as AppAuditRouteImport } from './routes/_app/audit'
 import { Route as AppClientsRouteImport } from './routes/_app/clients'
 import { Route as AppConnectionsRouteImport } from './routes/_app/connections'
 import { Route as AppEventsRouteImport } from './routes/_app/events'
+import { Route as AppMachinesRouteImport } from './routes/_app/machines'
 import { Route as AppOperationsRouteImport } from './routes/_app/operations'
 import { Route as AppPeopleRouteImport } from './routes/_app/people'
 import { Route as AppScheduleRouteImport } from './routes/_app/schedule'
@@ -62,6 +63,11 @@ const AppEventsRoute = AppEventsRouteImport.update({
   path: '/events',
   getParentRoute: () => AppRoute,
 } as any)
+const AppMachinesRoute = AppMachinesRouteImport.update({
+  id: '/machines',
+  path: '/machines',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppOperationsRoute = AppOperationsRouteImport.update({
   id: '/operations',
   path: '/operations',
@@ -96,6 +102,7 @@ export interface FileRoutesByFullPath {
   '/clients': typeof AppClientsRoute
   '/connections': typeof AppConnectionsRoute
   '/events': typeof AppEventsRoute
+  '/machines': typeof AppMachinesRoute
   '/operations': typeof AppOperationsRoute
   '/people': typeof AppPeopleRoute
   '/schedule': typeof AppScheduleRoute
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/clients': typeof AppClientsRoute
   '/connections': typeof AppConnectionsRoute
   '/events': typeof AppEventsRoute
+  '/machines': typeof AppMachinesRoute
   '/operations': typeof AppOperationsRoute
   '/people': typeof AppPeopleRoute
   '/schedule': typeof AppScheduleRoute
@@ -125,6 +133,7 @@ export interface FileRoutesById {
   '/_app/clients': typeof AppClientsRoute
   '/_app/connections': typeof AppConnectionsRoute
   '/_app/events': typeof AppEventsRoute
+  '/_app/machines': typeof AppMachinesRoute
   '/_app/operations': typeof AppOperationsRoute
   '/_app/people': typeof AppPeopleRoute
   '/_app/schedule': typeof AppScheduleRoute
@@ -142,6 +151,7 @@ export interface FileRouteTypes {
     | '/clients'
     | '/connections'
     | '/events'
+    | '/machines'
     | '/operations'
     | '/people'
     | '/schedule'
@@ -155,6 +165,7 @@ export interface FileRouteTypes {
     | '/clients'
     | '/connections'
     | '/events'
+    | '/machines'
     | '/operations'
     | '/people'
     | '/schedule'
@@ -170,6 +181,7 @@ export interface FileRouteTypes {
     | '/_app/clients'
     | '/_app/connections'
     | '/_app/events'
+    | '/_app/machines'
     | '/_app/operations'
     | '/_app/people'
     | '/_app/schedule'
@@ -241,6 +253,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppEventsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/machines': {
+      id: '/_app/machines'
+      path: '/machines'
+      fullPath: '/machines'
+      preLoaderRoute: typeof AppMachinesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/operations': {
       id: '/_app/operations'
       path: '/operations'
@@ -285,6 +304,7 @@ interface AppRouteChildren {
   AppClientsRoute: typeof AppClientsRoute
   AppConnectionsRoute: typeof AppConnectionsRoute
   AppEventsRoute: typeof AppEventsRoute
+  AppMachinesRoute: typeof AppMachinesRoute
   AppOperationsRoute: typeof AppOperationsRoute
   AppPeopleRoute: typeof AppPeopleRoute
   AppScheduleRoute: typeof AppScheduleRoute
@@ -299,6 +319,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppClientsRoute: AppClientsRoute,
   AppConnectionsRoute: AppConnectionsRoute,
   AppEventsRoute: AppEventsRoute,
+  AppMachinesRoute: AppMachinesRoute,
   AppOperationsRoute: AppOperationsRoute,
   AppPeopleRoute: AppPeopleRoute,
   AppScheduleRoute: AppScheduleRoute,

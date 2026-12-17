@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge } from '@ove/bridge';
 import { sim as driverSim } from '@ove/drivers';
-import { authPayload, canonicalJson, DeviceClient, exportPublicPem, generateKeys, signBytes, signDocument, type BridgeSpec } from '@ove/spec-schema';
+import { authPayload, canonicalJson, DeviceClient, enrolmentCode, exportPublicPem, generateKeys, signBytes, signDocument, type BridgeSpec } from '@ove/spec-schema';
 import { SimPlatform } from '@ove/supervisor';
 import { makeSupervisor, startSite, waitFor, type Site } from '../src';
 
@@ -31,17 +31,18 @@ describe('nodes', () => {
     await n.supervisor.start();
   });
 
-  test('a node with no cached spec shows Not enrolled with its fingerprint, and an unenrolled key is refused', async () => {
+  test('a node with no cached spec shows Not enrolled with its code, and an unenrolled key waits for enrolment', async () => {
     const keys = generateKeys();
     const platform = new SimPlatform({ serial: 'SN-NEW', mac: '02:00:00:00:00:99', connectors: ['DP-1'] });
     const s = makeSupervisor({ id: 'sim-node-01', keys, platform, stateDir: mkdtempSync(join(tmpdir(), 'ove-ne-')) }, `ws://127.0.0.1:${site.controller.port}/device`, site.controllerKeys.publicKey, null);
     await s.start();
-    expect(platform.notEnrolledShown).toMatchObject({ serial: 'SN-NEW', fingerprint: s.fingerprint });
+    expect(platform.notEnrolledShown).toMatchObject({ serial: 'SN-NEW', fingerprint: s.fingerprint, code: enrolmentCode(s.fingerprint) });
     await waitFor(() => s.client.lastReject === 'not enrolled', 3000, 'rejection');
     expect([...platform.outs.values()].every((o) => !o.running)).toBe(true);
     s.stop();
-    const ev = await site.api('/events?text=not%20enrolled', { as: site.admin });
+    const ev = await site.api('/events?text=asks%20to%20be%20enrolled', { as: site.admin });
     expect(ev.body.items.length).toBeGreaterThan(0);
+    expect((await site.api(`/enrolments/${s.fingerprint}`, { as: site.admin, method: 'DELETE' })).status).toBe(204);
   });
 
   test('a tampered spec is rejected, reported, and never cached', async () => {

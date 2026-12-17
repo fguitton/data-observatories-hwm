@@ -2,7 +2,7 @@
 // One WebSocket per device. Nodes behind a bridge reach the controller through the bridge's multiplexed link,
 // whose frames carry these messages untouched.
 import { z } from 'zod';
-import { Annotations, Id, Level, Time } from '@ove/facility-api';
+import { Annotations, Id, Level, MachineFacts, Time } from '@ove/facility-api';
 import { BridgeSpec, NodeSpec } from './specs';
 
 export const DeviceKind = z.enum(['node', 'bridge']);
@@ -79,7 +79,7 @@ export const FieldAck = z.object({ field: z.string(), status: z.enum(['applied',
 
 /** Messages a device sends. */
 export const DeviceMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('hello'), kind: DeviceKind, id: Id, public_key: z.string(), boot_id: z.string(), version: z.string(), schemas: z.array(z.int()), cached_generation: z.int().nullable() }),
+  z.object({ type: z.literal('hello'), kind: DeviceKind, id: Id, public_key: z.string(), boot_id: z.string(), version: z.string(), schemas: z.array(z.int()), cached_generation: z.int().nullable(), facts: MachineFacts.optional() }),
   z.object({ type: z.literal('auth'), signature: z.string() }),
   z.object({ type: z.literal('ack'), generation: z.int(), fields: z.array(FieldAck) }),
   z.object({ type: z.literal('observed_node'), observed: NodeObserved }),
@@ -225,3 +225,15 @@ export const TelemetryBatch = z.object({
   signature: z.string().optional()
 });
 export type TelemetryBatch = z.infer<typeof TelemetryBatch>;
+
+/** The short code of a key's fingerprint, shown on a machine that is not enrolled and next to it in the console. */
+export function enrolmentCode(fp: string): string {
+  const hex = fp.replace(/^sha256:/, '').toUpperCase();
+  return `${hex.slice(0, 3)}-${hex.slice(3, 6)}`;
+}
+
+/** A node id from a host name: lower case, letters, digits and dashes (`OBS-PC-07.lab` → `obs-pc-07`). */
+export function nodeIdFromHostname(hostname: string): string {
+  const id = hostname.split('.')[0]!.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+  return /^[a-z0-9]/.test(id) ? id : `node-${id || 'unknown'}`;
+}

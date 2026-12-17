@@ -39,12 +39,17 @@ export type SiteOptions = {
    * as if the cabling were unknown, so the wall starts scrambled and wall setup has something to solve.
    */
   chrome?: { path: string; scale?: number; contentPort?: number; shuffle?: boolean };
+  /**
+   * The last this many nodes are not in the configuration: they start with a key nobody enrolled, show their
+   * enrolment code and wait for an administrator to approve them in the console. The wall keeps room for them.
+   */
+  unenrolled?: number;
 };
 
 /** `platform` is the virtual platform; in Chrome mode `desktop` drives real windows and the supervisor uses it. */
 export type SimNode = { id: string; keys: KeyPair; platform: SimPlatform; desktop: DesktopPlatform | null; supervisor: Supervisor; stateDir: string; up: boolean };
 
-export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number; stacked?: boolean }) {
+export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly']; contentOrigin?: string; wallCols?: number; stacked?: boolean; spareCols?: number }) {
   const w = (p: string, v: unknown) => {
     mkdirSync(join(dir, p, '..'), { recursive: true });
     writeFileSync(join(dir, p), stringify(v));
@@ -75,7 +80,7 @@ export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerp
     id: 'sim-wall',
     room: 'sim-room',
     name: 'Simulated wall',
-    grid: o.stacked ? { cols: Math.max(2, o.nodes.length + o.legacy.length), rows: rowsStacked } : { cols: o.wallCols ?? cols, rows: o.wallCols ? Math.ceil(outputs.length / o.wallCols) : 1 },
+    grid: o.stacked ? { cols: Math.max(2, o.nodes.length + o.legacy.length + (o.spareCols ?? 0)), rows: rowsStacked } : { cols: o.wallCols ?? cols, rows: o.wallCols ? Math.ceil(outputs.length / o.wallCols) : 1 },
     screen_px: { w: 1920, h: 1080 },
     url_template: `${o.contentOrigin ?? 'https://vizzy.example'}/wall/?w={wall}&c={c}&r={r}`,
     policy: 'wall-default',
@@ -110,6 +115,7 @@ export async function startSite(opts: SiteOptions = {}) {
   const nodeCount = opts.nodes ?? 2;
   const per = opts.outputsPerNode ?? 2;
   const connectors = Array.from({ length: per }, (_, i) => `DP-${i + 1}`);
+  const unenrolled = Math.min(opts.unenrolled ?? 0, nodeCount);
   const nodeKeys = Array.from({ length: nodeCount }, (_, i) => ({ id: `sim-node-${String(i + 1).padStart(2, '0')}`, keys: generateKeys() }));
 
   // simulators on the "hardware network"
@@ -122,8 +128,9 @@ export async function startSite(opts: SiteOptions = {}) {
   const content = opts.chrome ? startContentServer(opts.chrome.contentPort ?? 0) : null;
   writeDesiredState(desiredDir, {
     contentOrigin: content ? `http://127.0.0.1:${content.port}` : undefined,
-    stacked: !!opts.chrome,
-    nodes: nodeKeys.map((n) => ({ id: n.id, fingerprint: fingerprint(n.keys.publicKey), connectors })),
+    stacked: !!opts.chrome || !!opts.unenrolled,
+    spareCols: unenrolled,
+    nodes: nodeKeys.slice(0, nodeCount - unenrolled).map((n) => ({ id: n.id, fingerprint: fingerprint(n.keys.publicKey), connectors })),
     legacy: legacySims.map((l) => ({ id: l.id, port: l.sim.port, displays: 1 })),
     bridgeFp: fingerprint(bridgeKeys.publicKey),
     mdcPort: mdc.port,
@@ -178,6 +185,7 @@ export async function startSite(opts: SiteOptions = {}) {
     entry.platform = new SimPlatform({
       serial: `SN-${id}`,
       mac: macFor(id),
+      hostname: id,
       connectors,
       loadDelayMs: 20,
       onReboot: () => setTimeout(() => void entry.supervisor.coldBoot(), 150),
@@ -192,6 +200,7 @@ export async function startSite(opts: SiteOptions = {}) {
         profilesDir: join(stateDir, 'profiles'),
         serial: `SN-${id}`,
         mac: macFor(id),
+        hostname: id,
         connectors,
         scale: opts.chrome.scale ?? 0.25,
         place: (connector) => ({ c: column, r: connectors.indexOf(connector) + 1 }),

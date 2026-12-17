@@ -4,6 +4,8 @@ import {
   AuditRecord,
   Client,
   Connection,
+  EnrolledMachine,
+  Enrolment,
   Event,
   Frame,
   Grant,
@@ -122,4 +124,16 @@ export const allFramesQuery = queryOptions({
   queryKey: ['frames', '*'],
   queryFn: ({ signal }) => get('/frames', z.object({ items: z.array(Frame) }), undefined, signal),
   refetchInterval: 3000
+});
+
+/** Machines waiting for enrolment, polled: a new one appears when it connects. */
+export const enrolmentsQuery = queryOptions({
+  queryKey: ['enrolments'],
+  queryFn: ({ signal }) => get('/enrolments', z.object({ items: z.array(Enrolment) }), undefined, signal),
+  refetchInterval: 4000
+});
+
+export const machinesQuery = queryOptions({
+  queryKey: ['machines'],
+  queryFn: ({ signal }) => get('/machines', z.object({ items: z.array(EnrolledMachine) }), undefined, signal)
 });

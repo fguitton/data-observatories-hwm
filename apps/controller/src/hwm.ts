@@ -9,6 +9,7 @@ import { evaluateAlerts } from './alerts';
 import type { Ctx } from './context';
 import { commitSpec, deriveBridgeSpec, deriveNodeSpec, loadRuntime, type HoldDoc } from './derive';
 import { loadDesiredState, type FileSource, type LoadIssue } from './desired/loader';
+import { Enrolments } from './enrolment';
 import { emitEvent } from './events';
 import { FrameStore } from './frames';
 import { effectiveState, WallSetups } from './wall-setup';
@@ -27,6 +28,8 @@ export class Hwm {
   readonly frames: FrameStore;
   /** Wall setup: placing each machine's screens on a wall, solved by an admin against a pattern on the screens. */
   readonly setups: WallSetups;
+  /** Machines waiting to be enrolled, and those enrolled in the console (MongoDB). */
+  readonly enrolments: Enrolments;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
   private deriving: Promise<void> = Promise.resolve();
 
@@ -34,6 +37,7 @@ export class Hwm {
     this.sessions = new Sessions(this);
     this.ops = new Operations(this);
     this.setups = new WallSetups(this);
+    this.enrolments = new Enrolments(this);
     this.frames = new FrameStore(ctx, { staleAfterMs: ctx.config.frameStaleAfterMs, watchMax: ctx.config.frameWatchMax, sendToNode: (node, m) => this.sessions.nodes.get(node)?.send(m) });
   }
 
@@ -50,8 +54,8 @@ export class Hwm {
   }
 
   /**
-   * Builds the topology from the loaded configuration with each wall's saved screen positions (wall setup, stored
-   * in MongoDB) in place of its default ones. The topology generation rises whenever the result changes.
+   * Builds the topology from the loaded configuration with the machines enrolled in the console and each wall's
+   * saved screen positions (wall setup), both stored in MongoDB. The topology generation rises whenever the result changes.
    */
   async rebuildTopology(): Promise<{ ok: true; generation: number; changed: boolean }> {
     const ctx = this.ctx;
