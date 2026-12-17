@@ -1,0 +1,8 @@
+{
+  "name": "@ove/store",
+  "version": "0.1.0",
+  "description": "OVE-HWM's own store: one interface over MongoDB and an in-memory implementation for tests and simulation",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "mongodb": "^7.0.0" }
+}
