@@ -1,0 +1,8 @@
+{
+  "name": "@ove/legacy-adapter",
+  "version": "0.1.0",
+  "description": "REMOVABLE transition layer: manages nodes still running ove-client through the facility API (docs/spec/10-transition.md). Delete when the last legacy node is gone.",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@ove/spec-schema": "workspace:*" }
+}
