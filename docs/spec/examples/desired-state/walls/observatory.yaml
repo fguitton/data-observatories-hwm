@@ -1,0 +1,15 @@
+id: observatory
+room: observatory-room
+name: Data Observatory
+grid: { cols: 16, rows: 4 }
+screen_px: { w: 1920, h: 1080 }
+screen_mm: { w: 1213, h: 684 }
+url_template: "https://vizzy.example/wall/?w={wall}&c={c}&r={r}"   # content origin; OVE-HWM never interprets it
+policy: wall-default
+positions:            # {c, r} -> output (node/connector). Counted from 1.
+  "1:1": obs-node-01/DP-1
+  "2:1": obs-node-01/DP-2
+  "3:1": obs-node-01/DP-3
+  "4:1": obs-node-01/DP-4
+  "5:1": obs-node-02/DP-1
+  # … 64 entries in all

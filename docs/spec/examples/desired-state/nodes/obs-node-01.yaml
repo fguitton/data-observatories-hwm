@@ -1,0 +1,18 @@
+id: obs-node-01
+site: observatory-site
+management: supervisor        # or: legacy (still running ove-client; see 10-transition.md)
+serial: "SN-4411-0001"
+mac: "00:1b:21:aa:bb:01"
+segment: obs-vlan-nodes
+fingerprint: "sha256:c0de…"   # from the node's Not enrolled screen; this commit enrols it
+model: render-node-2024
+outputs:
+  - connector: DP-1
+    mode: "1920x1080@60"
+  - connector: DP-2
+    mode: "1920x1080@60"
+  - connector: DP-3
+    mode: "1920x1080@60"
+  - connector: DP-4
+    mode: "1920x1080@60"
+image_ring: ring-2

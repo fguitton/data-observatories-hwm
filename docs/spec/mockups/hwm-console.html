@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OVE-HWM console · mock-up</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: var(--fw-regular) var(--fs-m)/var(--lh-m) var(--sans); background: var(--bg); color: var(--text); }
+  a { color: inherit; }
+  .app { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav.side { background: var(--panel); border-right: 1px solid var(--line); padding: var(--sp-5) var(--sp-4); }
+  nav.side h1 { font-size: var(--fs-m); margin: 0 0 var(--sp-1); }
+  nav.side .env { color: var(--text-2); font-size: var(--fs-s); margin-bottom: var(--sp-6); }
+  nav.side a { display: block; padding: 6px 10px; border-radius: var(--r-ctl); text-decoration: none; font-size: var(--fs-s); }
+  nav.side a[aria-current="page"] { background: var(--hover); font-weight: var(--fw-strong); }
+  nav.side .who { margin-top: var(--sp-7); font-size: var(--fs-s); color: var(--text-2); }
+  main { padding: var(--sp-7) var(--gutter); max-width: 1320px; }
+  h2 { font-size: var(--fs-l); line-height: var(--lh-l); margin: 0 0 var(--sp-2); }
+  h3 { font-size: var(--fs-m); margin: var(--sp-6) 0 var(--sp-3); }
+  .sub { color: var(--text-2); font-size: var(--fs-s); }
+  .banner { border-radius: var(--r-box); padding: var(--sp-3) var(--sp-4); margin: var(--sp-4) 0; font-size: var(--fs-s); }
+  .banner.warn { background: var(--warn-bg); } .banner.err { background: var(--err-bg); }
+  table { width: 100%; border-collapse: collapse; font-size: var(--fs-s); }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--text-2); font-weight: var(--fw-medium); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--ok); }
+  .dot.off { background: var(--err); } .dot.warn { background: var(--warn); } .dot.legacy { background: var(--text-3); }
+  .btn { height: var(--ctl-h); padding: 0 14px; border-radius: var(--r-ctl); border: 1px solid var(--line-2); background: var(--raised); color: var(--text); font: inherit; font-size: var(--fs-s); cursor: pointer; }
+  .btn.primary { background: var(--primary-bg); color: var(--primary-fg); border-color: transparent; }
+  .btn.danger { background: var(--err); color: #fff; border-color: transparent; }
+  .btn[disabled] { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-7); }
+  aside.detail { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-box); padding: var(--sp-5); align-self: start; }
+  dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: var(--fs-s); margin: var(--sp-3) 0; }
+  dt { color: var(--text-2); } dd { margin: 0; }
+  .grid { display: grid; gap: 3px; margin-top: var(--sp-3); }
+  .cell { aspect-ratio: 16 / 9; border-radius: 2px; background: var(--raised); border: 1px solid var(--line); font-size: 11px; display: grid; place-items: center; cursor: pointer; color: var(--text-2); }
+  .cell.off { background: var(--err-bg); border-color: var(--err); color: var(--err); }
+  .cell.warn { background: var(--warn-bg); border-color: var(--warn); }
+  .cell.legacy { background: repeating-linear-gradient(45deg, var(--raised), var(--raised) 4px, var(--hover) 4px, var(--hover) 8px); }
+  .cell[aria-pressed="true"] { outline: 2px solid var(--accent); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--sp-5); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-box); padding: var(--sp-5); text-decoration: none; display: block; }
+  .filters { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-4) 0; }
+  .filters input, .filters select { height: var(--ctl-h); border: 1px solid var(--line-2); border-radius: var(--r-ctl); background: var(--field); color: var(--text); padding: 0 8px; font: inherit; font-size: var(--fs-s); }
+  dialog { border: 1px solid var(--line-2); border-radius: var(--r-box); padding: var(--sp-6); max-width: 520px; background: var(--raised); color: var(--text); box-shadow: var(--shadow-sheet); }
+  dialog::backdrop { background: var(--scrim); }
+  .lvl-error { color: var(--err); font-weight: var(--fw-strong); } .lvl-warning { color: var(--warn); }
+  .note { font-size: var(--fs-s); color: var(--text-2); border-left: 3px solid var(--line-2); padding-left: var(--sp-3); margin: var(--sp-4) 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="side" aria-label="Console">
+    <h1>OVE-HWM</h1>
+    <div class="env">Mock-up · fake data</div>
+    <a href="#sites">Sites and rooms</a>
+    <a href="#wall/observatory">Wall: Data Observatory</a>
+    <a href="#schedule">Schedule and holds</a>
+    <a href="#events">Events</a>
+    <a href="#alerts">Alerts</a>
+    <a href="#operations">Operations</a>
+    <a href="#people">People and grants</a>
+    <a href="#connections">Connections</a>
+    <a href="#audit">Audit</a>
+    <div class="who">Signed in as Grace Adeyemi<br>Room power · Observatory site<br>Engineer · all sites</div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<dialog id="confirm" aria-labelledby="c-title">
+  <h2 id="c-title"></h2>
+  <p id="c-body" class="sub"></p>
+  <ul id="c-affects" class="sub"></ul>
+  <label class="sub" for="c-reason">Reason (kept in the audit log)</label>
+  <input id="c-reason" style="width:100%;height:32px;margin:6px 0 16px" value="">
+  <div class="row"><button class="btn" id="c-cancel">Cancel</button><button class="btn danger" id="c-ok"></button></div>
+</dialog>
+
+<script>
+/* Fake data shaped like @ove/facility-api v1. Positions are counted from 1. */
+const OFF = { '4:2': 'off', '11:3': 'warn' };
+const LEGACY_NODES = new Set(['obs-node-13', 'obs-node-14', 'obs-node-15', 'obs-node-16']);
+const wall = { id: 'observatory', name: 'Data Observatory', room: 'observatory-room', cols: 16, rows: 4 };
+const nodeOf = (c, r) => `obs-node-${String(Math.ceil(c / 4) + (r - 1) * 4).padStart(2, '0')}`;
+const connectorOf = (c) => ['DP-1', 'DP-2', 'DP-3', 'DP-4'][(c - 1) % 4];
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+function sites() {
+  return `<h2>Sites and rooms</h2><p class="sub">Two sites. Everything here works with Vizzy stopped.</p>
+  <div class="cards">
+    <a class="card" href="#wall/observatory"><strong>Data Observatory</strong><p class="sub">Observatory site · 16 × 4 · 16 nodes, 64 outputs</p>
+      <p><span class="dot warn"></span>62 of 64 outputs loaded · 1 panel warm</p><p class="sub">Bridge obs-bridge-a active, obs-bridge-b standby · link to controller OK</p>
+      <p class="sub"><span class="dot legacy"></span>4 legacy nodes: limited diagnostics</p></a>
+    <a class="card" href="#wall/observatory"><strong>Laboratory</strong><p class="sub">Observatory site · 2 × 2 · 1 node, 4 outputs</p>
+      <p><span class="dot"></span>4 of 4 outputs loaded</p><p class="sub">Hold until 19:00 by Priya Raman</p></a>
+    <a class="card" href="#sites"><strong>Seminar Room 2</strong><p class="sub">South site · 2 × 1 · 1 node</p>
+      <p><span class="dot off"></span>Bridge offline since 14:59</p><p class="sub">Panels follow the cached schedule. No control until it returns.</p></a>
+  </div>`;
+}
+
+let selected = '4:2';
+function wallPage() {
+  const cells = [];
+  for (let r = 1; r <= wall.rows; r++) for (let c = 1; c <= wall.cols; c++) {
+    const k = `${c}:${r}`, node = nodeOf(c, r), st = OFF[k] || (LEGACY_NODES.has(node) ? 'legacy' : '');
+    cells.push(`<button class="cell ${st}" aria-pressed="${k === selected}" data-pos="${k}" aria-label="Column ${c}, row ${r}, ${st || 'loaded'}">${c},${r}</button>`);
+  }
+  const [c, r] = selected.split(':').map(Number), node = nodeOf(c, r), legacy = LEGACY_NODES.has(node), st = OFF[selected];
+  const detail = `<aside class="detail" aria-label="Position detail">
+    <h3 style="margin-top:0">Column ${c}, row ${r}</h3>
+    ${st === 'off' ? '<div class="banner err">Page not loaded since 14:52. Renderer crashed 3 times in 10 min (GPU reset in the kernel log).</div>' : ''}
+    ${st === 'warn' ? '<div class="banner warn">Panel at 61 °C, warning at 60 °C, limit 65 °C.</div>' : ''}
+    ${legacy ? '<div class="banner warn">Legacy node (ove-client). No crash or console data. Identify is not available.</div>' : ''}
+    <dl>
+      <dt>Output</dt><dd class="mono">${node}/${connectorOf(c)}</dd>
+      <dt>Browser</dt><dd>${st === 'off' ? 'Running, page not loaded' : legacy ? 'Running (load state unknown)' : 'Loaded, URL matches spec'}</dd>
+      <dt>Crashes, 24 h</dt><dd>${st === 'off' ? 3 : legacy ? '—' : 0}</dd>
+      <dt>Node</dt><dd class="mono">${node}</dd>
+      <dt>Node state</dt><dd>Connected · image 2026.12.1 · spec 42 of 42</dd>
+      <dt>Node temp</dt><dd>54 °C</dd>
+      <dt>Panel</dt><dd>NEC MultiSync X554UNS · on · DisplayPort 1</dd>
+      <dt>Panel temp</dt><dd>${st === 'warn' ? '61 °C' : '43 °C'}</dd>
+      <dt>Vizzy context</dt><dd class="sub">launch l-8812 · slide 4 (opaque annotation)</dd>
+      <dt>Observed</dt><dd>4 s ago</dd>
+    </dl>
+    <div class="row">
+      <button class="btn primary" data-op="restart_output">Restart this screen's browser</button>
+      <button class="btn" data-op="reload_output">Reload page</button>
+      <button class="btn" data-op="identify" ${legacy ? 'disabled title="Not available on legacy nodes"' : ''}>Identify</button>
+      <button class="btn" data-op="reboot">Reboot node</button>
+      <button class="btn" data-op="capture">Capture</button>
+    </div>
+    <h3>Recent events</h3>
+    <table><tbody>
+      <tr><td class="mono">14:52:07</td><td class="lvl-error">crash</td><td>Renderer gone: GPU process exited</td></tr>
+      <tr><td class="mono">14:52:06</td><td class="lvl-warning">kernel</td><td>amdgpu: ring gfx timeout, reset</td></tr>
+      <tr><td class="mono">14:51:58</td><td class="lvl-error">exception</td><td>Uncaught TypeError in frame tide-feed</td></tr>
+    </tbody></table>
+    <p><a href="#events">All events for this position</a></p>
+  </aside>`;
+  return `<h2>${wall.name}</h2><p class="sub">Observatory site · 16 × 4 · 1920 × 1080 per screen</p>
+    <div class="row" style="margin:16px 0"><button class="btn" data-op="room_power" data-power="off">Room off</button><button class="btn" data-op="room_power" data-power="on">Room on</button><a class="btn" href="#schedule" style="display:inline-grid;place-items:center;text-decoration:none">Hold on</a></div>
+    <div class="two"><div>
+      <div class="grid" style="grid-template-columns:repeat(${wall.cols},1fr)" role="group" aria-label="Wall positions">${cells.join('')}</div>
+      <p class="sub" style="margin-top:12px"><span class="dot off"></span>Not loaded <span class="dot warn" style="margin-left:12px"></span>Warm <span class="dot legacy" style="margin-left:12px"></span>Legacy node</p>
+      <div class="note">No previews here. The console shows facility state only. Vizzy Operations adds content, previews and launch context.</div>
+      <h3>Nodes and panels with drift</h3>
+      <table><thead><tr><th>Target</th><th>Field</th><th>Desired</th><th>Observed</th><th>Since</th></tr></thead><tbody>
+        <tr><td class="mono">panel-obs-4-2</td><td>input</td><td>DisplayPort 1</td><td>HDMI 2</td><td>14:10 · manual change, left alone until 18:10</td></tr>
+        <tr><td class="mono">obs-node-09</td><td>image</td><td>2026.12.1</td><td>2026.11.3</td><td>Sunday · waiting for update window</td></tr>
+      </tbody></table>
+    </div>${detail}</div>`;
+}
+
+function schedule() {
+  return `<h2>Schedule and holds</h2><p class="sub">Authored in the desired-state repository. Holds are the only runtime change.</p>
+    <table><thead><tr><th>Room</th><th>Next</th><th>Then</th><th>Hold</th></tr></thead><tbody>
+      <tr><td>Data Observatory</td><td>Off at 18:00</td><td>On Mon 08:30</td><td><button class="btn">Hold on until…</button></td></tr>
+      <tr><td>Laboratory</td><td>Off at 19:00 (hold)</td><td>On Mon 08:30</td><td>Priya Raman, until 19:00: "Open evening" <button class="btn">End hold</button></td></tr>
+    </tbody></table>`;
+}
+
+function events() {
+  return `<h2>Events</h2><div class="filters" role="search">
+    <select aria-label="Wall"><option>Data Observatory</option></select><input aria-label="Positions" value="4:2">
+    <select aria-label="Sources"><option>All sources</option><option>console</option><option>crash</option><option>kernel</option><option>panel</option></select>
+    <select aria-label="Minimum level"><option>warning and above</option></select><input aria-label="From" value="Today 14:00"><input aria-label="Annotation" placeholder="vizzy-context.launchId:…"><button class="btn primary">Search</button></div>
+    <table><thead><tr><th>Time</th><th>Position</th><th>Source</th><th>Level</th><th>Message</th><th>Producer</th></tr></thead><tbody>
+      <tr><td class="mono">14:52:07.412</td><td>4,2</td><td>crash</td><td class="lvl-error">error</td><td>Renderer gone: GPU process exited</td><td class="mono">obs-node-05</td></tr>
+      <tr><td class="mono">14:52:06.990</td><td>4,2</td><td>kernel</td><td class="lvl-warning">warning</td><td>amdgpu: ring gfx timeout, reset</td><td class="mono">obs-node-05</td></tr>
+      <tr><td class="mono">14:51:58.100</td><td>4,2</td><td>exception</td><td class="lvl-error">error</td><td>Uncaught TypeError: cannot read 'level' of undefined (tide-feed.js:88)</td><td class="mono">obs-node-05</td></tr>
+    </tbody></table><p class="sub">Console and exception lines are visible because you hold Engineer. Kept 90 days.</p>`;
+}
+
+function alerts() {
+  return `<h2>Alerts</h2><table><thead><tr><th>Opened</th><th>Rule</th><th>Target</th><th>State</th><th></th></tr></thead><tbody>
+    <tr><td>14:54</td><td>Output crash loop</td><td class="mono">obs-node-05/DP-4</td><td>Open · emailed 3 people</td><td><button class="btn">Acknowledge</button></td></tr>
+    <tr><td>14:59</td><td>Bridge offline</td><td class="mono">south-bridge-a</td><td>Open</td><td><button class="btn">Acknowledge</button></td></tr>
+  </tbody></table>`;
+}
+
+function operations() {
+  return `<h2>Operations</h2><table><thead><tr><th>Started</th><th>Kind</th><th>Targets</th><th>By</th><th>Steps</th><th>Status</th></tr></thead><tbody>
+    <tr><td>15:02</td><td>restart_output</td><td class="mono">obs-node-05/DP-4</td><td>Amira Patel via Vizzy</td><td>restart ✓ · output_loaded ✓</td><td>Succeeded</td></tr>
+    <tr><td>Fri 18:00</td><td>room_power off</td><td>Data Observatory</td><td>Schedule</td><td>blank ✓ · panels ✓ · nodes ✓</td><td>Succeeded</td></tr>
+  </tbody></table>`;
+}
+
+function people() {
+  return `<h2>People and grants</h2><p class="sub">Term review due in 12 days. Grants with no use in 90 days are marked.</p>
+    <table><thead><tr><th>Person</th><th>Role</th><th>Scope</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>
+      <tr><td>Grace Adeyemi</td><td>Room power</td><td>Observatory site</td><td>—</td><td>Today</td><td><button class="btn">Remove</button></td></tr>
+      <tr><td>Grace Adeyemi</td><td>Engineer</td><td>All sites</td><td>—</td><td>Today</td><td><button class="btn">Remove</button></td></tr>
+      <tr><td>AV contractor: J. Okafor</td><td>Operator</td><td>Laboratory</td><td>31 Jan</td><td>3 Dec</td><td><button class="btn">Extend</button></td></tr>
+      <tr><td>Sam Reid</td><td>Operator</td><td>Observatory site</td><td>—</td><td><span class="lvl-warning">97 days ago</span></td><td><button class="btn">Remove</button></td></tr>
+    </tbody></table><div class="row" style="margin-top:16px"><button class="btn primary">Invite person</button><button class="btn">Add grant</button></div>`;
+}
+
+function connections() {
+  return `<h2>Connections</h2><p class="sub">Apps that may act for a person. Revoking takes effect at the app's next call.</p>
+    <table><thead><tr><th>Person</th><th>App</th><th>Connected</th><th>Last used</th><th></th></tr></thead><tbody>
+      <tr><td>Amira Patel</td><td>Vizzy production</td><td>2 Dec</td><td>15:02</td><td><button class="btn">Revoke</button></td></tr>
+    </tbody></table>`;
+}
+
+function audit() {
+  return `<h2>Audit</h2><table><thead><tr><th>Time</th><th>Actor</th><th>Via</th><th>Action</th><th>Targets</th><th>Reason</th><th>Outcome</th></tr></thead><tbody>
+    <tr><td>15:02</td><td>Amira Patel</td><td>Vizzy production</td><td>restart_output</td><td class="mono">obs-node-05/DP-4</td><td>Screen 4 crashed</td><td>Succeeded</td></tr>
+    <tr><td>14:40</td><td>Priya Raman</td><td>console</td><td>hold</td><td>Laboratory</td><td>Open evening</td><td>Allowed</td></tr>
+    <tr><td>14:12</td><td>Sam Reid</td><td>Vizzy production</td><td>room_power</td><td>Data Observatory</td><td>—</td><td>Denied: no Room power grant</td></tr>
+  </tbody></table>`;
+}
+
+const PREVIEW = {
+  restart_output: (n) => ({ title: "Restart this screen's browser", body: 'Only this screen goes dark, for about 10 s.', affects: [`${n}/${connectorOf(+selected.split(':')[0])}`], ok: 'Restart' }),
+  reload_output: (n) => ({ title: 'Reload page', body: 'Only this screen reloads.', affects: [`${n}`], ok: 'Reload' }),
+  identify: (n) => ({ title: 'Identify', body: 'Shows the position number for 30 s.', affects: [n], ok: 'Identify' }),
+  reboot: (n) => ({ title: `Reboot ${n}`, body: 'Every screen on this node goes dark for about 90 s:', affects: ['DP-1', 'DP-2', 'DP-3', 'DP-4'].map((d) => `${n}/${d}`), ok: 'Reboot node' }),
+  capture: (n) => ({ title: 'Capture', body: 'Takes a 480 × 270 picture of what the panel shows.', affects: [n], ok: 'Capture' }),
+  room_power: () => ({ title: 'Turn Data Observatory off', body: 'All 64 screens go dark. A session may be running in Vizzy; this console cannot see it.', affects: ['16 nodes', '64 panels'], ok: 'Turn room off' })
+};
+
+function render() {
+  const [route, arg] = location.hash.slice(1).split('/');
+  const views = { sites, wall: wallPage, schedule, events, alerts, operations, people, connections, audit };
+  const v = views[route] || sites;
+  document.getElementById('main').innerHTML = v(arg);
+  document.querySelectorAll('nav.side a').forEach((a) => a.setAttribute('aria-current', a.getAttribute('href').startsWith('#' + (route || 'sites')) ? 'page' : 'false'));
+}
+document.addEventListener('click', (e) => {
+  const cell = e.target.closest('[data-pos]');
+  if (cell) { selected = cell.dataset.pos; render(); return; }
+  const op = e.target.closest('[data-op]');
+  if (op && !op.disabled) {
+    const [c, r] = selected.split(':').map(Number);
+    const p = PREVIEW[op.dataset.op](nodeOf(c, r));
+    document.getElementById('c-title').textContent = p.title;
+    document.getElementById('c-body').textContent = p.body + ' (From the operation preview.)';
+    document.getElementById('c-affects').innerHTML = p.affects.map((a) => `<li class="mono">${esc(a)}</li>`).join('');
+    document.getElementById('c-ok').textContent = p.ok;
+    document.getElementById('confirm').showModal();
+  }
+});
+document.getElementById('c-cancel').onclick = () => document.getElementById('confirm').close();
+document.getElementById('c-ok').onclick = () => document.getElementById('confirm').close();
+addEventListener('hashchange', render);
+render();
+</script>
+</body>
+</html>

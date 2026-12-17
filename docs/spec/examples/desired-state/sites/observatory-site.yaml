@@ -1,0 +1,15 @@
+# Illustrative. Field names follow 04-desired-state.md; the implementer owns the final schema.
+id: observatory-site
+name: Data Science Institute, Observatory
+time_source: ntp.example.ac.uk
+bridges:
+  - id: obs-bridge-a
+    fingerprint: "sha256:3f1c…"
+    segments: [obs-vlan-nodes, obs-vlan-panels, lab-vlan]
+  - id: obs-bridge-b
+    fingerprint: "sha256:9ab2…"
+    segments: [obs-vlan-nodes, obs-vlan-panels, lab-vlan]
+relays: []
+maintenance_windows:
+  - rooms: [observatory-room]
+    when: "Sun 02:00-05:00"

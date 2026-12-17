@@ -1,0 +1,27 @@
+id: observatory-room
+site: observatory-site
+name: Data Observatory
+walls: [observatory]
+manual_change_grace: until_next_transition   # or a duration such as PT4H (Q7)
+schedule:
+  timezone: Europe/London
+  weekly:
+    - days: [mon, tue, wed, thu, fri]
+      on: "08:30"
+      off: "18:00"
+sequences:
+  room_on:  { wake_stagger_s: 2, wait_supervisors_s: 180, panel_stagger_s: 1, input: "DisplayPort 1" }
+  room_off: { blank_first: true, panel_stagger_s: 1 }
+panels:
+  - id: panel-obs-1-1
+    model: nec-x554uns
+    protocol: nec
+    host: 10.20.1.101
+    serial: "7Z0123"
+    position: { wall: observatory, c: 1, r: 1 }
+  - id: panel-obs-2-1
+    model: nec-x554uns
+    protocol: nec
+    host: 10.20.1.102
+    position: { wall: observatory, c: 2, r: 1 }
+  # … one per position; projectors use protocol: pjlink with secret_ref: pjlink/<id>

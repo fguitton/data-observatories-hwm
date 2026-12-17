@@ -1,0 +1,6 @@
+panels:
+  nec-x554uns:   { protocol: nec,    inputs: ["DisplayPort 1", "HDMI 1", "HDMI 2"], temp_warn_c: 60, temp_max_c: 65 }
+  samsung-qm55c: { protocol: mdc,    inputs: ["DisplayPort", "HDMI1", "HDMI2"],     temp_warn_c: 60, temp_max_c: 70 }
+  lg-55vm5j:     { protocol: lg,     inputs: ["DisplayPort", "HDMI1"],              temp_warn_c: 60, temp_max_c: 65 }
+nodes:
+  render-node-2024: { outputs: 4, temp_warn_c: 80 }

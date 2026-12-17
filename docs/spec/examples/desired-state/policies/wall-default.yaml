@@ -1,0 +1,7 @@
+id: wall-default
+url_allowlist: ["https://vizzy.example"]
+devtools_for_users: false
+extensions: false
+downloads: false
+password_manager: false
+first_run_prompts: false

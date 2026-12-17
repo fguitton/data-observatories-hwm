@@ -1,0 +1,5 @@
+rings:
+  ring-1: { version: "2026.12.1", nodes: [obs-node-05] }
+  ring-2: { version: "2026.12.1" }
+  ring-3: { version: "2026.11.3" }
+rollback_after_s: 600     # no spec acknowledgement within this time after boot -> roll back
