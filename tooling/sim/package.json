@@ -1,0 +1,13 @@
+{
+  "name": "@ove/sim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Simulated site for CI and demos: controller, ingest, bridge, supervisors, panels and a legacy client in one process",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "start": "bun src/main.ts" },
+  "dependencies": {
+    "@ove/bridge": "workspace:*", "@ove/controller": "workspace:*", "@ove/drivers": "workspace:*", "@ove/ingest": "workspace:*",
+    "@ove/legacy-client-sim": "workspace:*", "@ove/spec-schema": "workspace:*", "@ove/store": "workspace:*", "@ove/supervisor": "workspace:*", "yaml": "^2.9.1"
+  }
+}

@@ -1,0 +1,221 @@
+// A simulated site: desired state with real keys, and every component running in one process.
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { stringify } from 'yaml';
+import type { KeyObject } from 'node:crypto';
+import { Bridge } from '@ove/bridge';
+import { bootstrapAdmin, createController, directorySource, OutboxMailer, serve, type Config, type Hwm } from '@ove/controller';
+import { sim as driverSim } from '@ove/drivers';
+import { createIngest } from '@ove/ingest';
+import { startLegacyClientSim, type LegacyClientSim } from '@ove/legacy-client-sim';
+import { fingerprint, generateKeys, type KeyPair } from '@ove/spec-schema';
+import { MemoryStore, type Store } from '@ove/store';
+import { SimPlatform, Supervisor } from '@ove/supervisor';
+
+export type SiteOptions = {
+  nodes?: number;
+  outputsPerNode?: number;
+  legacyNodes?: number;
+  grace?: string;
+  weekly?: { days: string[]; on: string; off: string }[];
+  config?: Partial<Config>;
+  fast?: boolean;
+  dir?: string;
+};
+
+export type SimNode = { id: string; keys: KeyPair; platform: SimPlatform; supervisor: Supervisor; stateDir: string; up: boolean };
+
+export function writeDesiredState(dir: string, o: { nodes: { id: string; fingerprint: string; connectors: string[] }[]; legacy: { id: string; port: number; displays: number }[]; bridgeFp: string; mdcPort: number; pjPort: number; grace: string; weekly: SiteOptions['weekly'] }) {
+  const w = (p: string, v: unknown) => {
+    mkdirSync(join(dir, p, '..'), { recursive: true });
+    writeFileSync(join(dir, p), stringify(v));
+  };
+  const outputs = [...o.nodes.flatMap((n) => n.connectors.map((c) => `${n.id}/${c}`)), ...o.legacy.flatMap((l) => Array.from({ length: l.displays }, (_, i) => `${l.id}/DP-${i + 1}`))];
+  const cols = outputs.length;
+  w('sites/sim-site.yaml', { id: 'sim-site', name: 'Simulated site', bridges: [{ id: 'sim-bridge', fingerprint: o.bridgeFp, segments: ['sim-lan'] }], stale_after_s: 60 });
+  w('rooms/sim-room.yaml', {
+    id: 'sim-room',
+    site: 'sim-site',
+    name: 'Simulated room',
+    walls: ['sim-wall'],
+    manual_change_grace: o.grace,
+    schedule: { timezone: 'Europe/London', weekly: o.weekly ?? [] },
+    sequences: { room_on: { wake_stagger_s: 0, wait_supervisors_s: 20, panel_stagger_s: 0, input: 'DisplayPort 1' }, room_off: { blank_first: true, panel_stagger_s: 0 } },
+    panels: [
+      { id: 'panel-1', model: 'samsung-qm55c', protocol: 'mdc', host: '127.0.0.1', port: o.mdcPort, mdc_id: 1, position: { wall: 'sim-wall', c: 1, r: 1 } },
+      { id: 'panel-2', model: 'samsung-qm55c', protocol: 'mdc', host: '127.0.0.1', port: o.mdcPort, mdc_id: 2, position: { wall: 'sim-wall', c: 2, r: 1 } },
+      { id: 'projector-1', model: 'generic-pjlink', protocol: 'pjlink', host: '127.0.0.1', port: o.pjPort, secret_ref: 'pjlink/projector-1' }
+    ]
+  });
+  w('walls/sim-wall.yaml', {
+    id: 'sim-wall',
+    room: 'sim-room',
+    name: 'Simulated wall',
+    grid: { cols, rows: 1 },
+    screen_px: { w: 1920, h: 1080 },
+    url_template: 'https://vizzy.example/wall/?w={wall}&c={c}&r={r}',
+    policy: 'wall-default',
+    positions: Object.fromEntries(outputs.map((out, i) => [`${i + 1}:1`, out]))
+  });
+  for (const n of o.nodes) w(`nodes/${n.id}.yaml`, { id: n.id, site: 'sim-site', serial: `SN-${n.id}`, mac: macFor(n.id), segment: 'sim-lan', fingerprint: n.fingerprint, model: 'render-node-2024', outputs: n.connectors.map((c) => ({ connector: c, mode: '1920x1080@60' })), image_ring: 'ring-2' });
+  for (const l of o.legacy)
+    w(`nodes/${l.id}.yaml`, { id: l.id, site: 'sim-site', management: 'legacy', serial: `SN-${l.id}`, mac: macFor(l.id), ip: '127.0.0.1', segment: 'sim-lan', model: 'render-node-2024', outputs: Array.from({ length: l.displays }, (_, i) => ({ connector: `DP-${i + 1}`, mode: '1920x1080@60' })), image_ring: 'ring-2', legacy: { port: l.port, secret_ref: `legacy/${l.id}`, displays: Object.fromEntries(Array.from({ length: l.displays }, (_, i) => [String(i), `DP-${i + 1}`])) } });
+  w('policies/wall-default.yaml', { id: 'wall-default', url_allowlist: ['https://vizzy.example'] });
+  w('images.yaml', { rings: { 'ring-2': { version: '2026.12.1' } }, rollback_after_s: 600 });
+  w('models.yaml', {
+    panels: { 'samsung-qm55c': { protocol: 'mdc', inputs: ['DisplayPort 1', 'HDMI1', 'HDMI2'], temp_warn_c: 60, temp_max_c: 70 }, 'generic-pjlink': { protocol: 'pjlink', inputs: ['HDMI1', 'HDMI2'] } },
+    nodes: { 'render-node-2024': { outputs: 4, temp_warn_c: 80 } }
+  });
+}
+
+export function macFor(id: string) {
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return ['02', '00', ...[24, 16, 8, 0].map((s) => ((h >>> s) & 0xff).toString(16).padStart(2, '0'))].join(':');
+}
+
+export async function startSite(opts: SiteOptions = {}) {
+  const fast = opts.fast ?? true;
+  const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'ove-sim-'));
+  const desiredDir = join(dir, 'desired-state');
+  const store: Store = new MemoryStore();
+  const controllerKeys = generateKeys();
+  const bridgeKeys = generateKeys();
+  const nodeCount = opts.nodes ?? 2;
+  const per = opts.outputsPerNode ?? 2;
+  const connectors = Array.from({ length: per }, (_, i) => `DP-${i + 1}`);
+  const nodeKeys = Array.from({ length: nodeCount }, (_, i) => ({ id: `sim-node-${String(i + 1).padStart(2, '0')}`, keys: generateKeys() }));
+
+  // simulators on the "hardware network"
+  const mdc = await driverSim.startMdcSimulator({ panels: [{ id: 1, power: 'off', input: 'DisplayPort 1', temp_c: 41 }, { id: 2, power: 'off', input: 'DisplayPort 1', temp_c: 43 }] });
+  const pj = await driverSim.startPjlinkSimulator({ password: 'projector-secret', power: 'off' });
+  const legacyKey = 'legacy-only-key-' + crypto.randomUUID();
+  const legacySims: { id: string; sim: LegacyClientSim }[] = [];
+  for (let i = 0; i < (opts.legacyNodes ?? 1); i++) legacySims.push({ id: `sim-legacy-${String(i + 1).padStart(2, '0')}`, sim: await startLegacyClientSim({ key: legacyKey, displays: [0], reboot_ms: 300, hold_ms: 3500 }) });
+
+  writeDesiredState(desiredDir, {
+    nodes: nodeKeys.map((n) => ({ id: n.id, fingerprint: fingerprint(n.keys.publicKey), connectors })),
+    legacy: legacySims.map((l) => ({ id: l.id, port: l.sim.port, displays: 1 })),
+    bridgeFp: fingerprint(bridgeKeys.publicKey),
+    mdcPort: mdc.port,
+    pjPort: pj.port,
+    grace: opts.grace ?? 'PT4H',
+    weekly: opts.weekly
+  });
+
+  const secrets: Record<string, string> = { 'pjlink/projector-1': 'projector-secret' };
+  for (const l of legacySims) secrets[`legacy/${l.id}`] = legacyKey;
+  const hwm: Hwm = createController({ store, mailer: new OutboxMailer(store, false), privateKey: controllerKeys.privateKey, secrets, config: { dev: true, clientCertHeader: 'x-client-cert-subject', alertIntervalMs: 3600000, rateLimitPerSecond: 1000, ...opts.config } });
+  const loaded = await hwm.loadDesired(directorySource(desiredDir, 'sim-1'));
+  if (!loaded.ok) throw new Error('sim desired state invalid: ' + JSON.stringify(loaded.issues));
+  const adminId = (await bootstrapAdmin(hwm, 'admin@sim.example', 'Sim Admin'))!;
+  const controller = serve(hwm, 0, '127.0.0.1');
+  const ingest = createIngest(store);
+  const ingestServer = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: ingest.fetch });
+  const base = `http://127.0.0.1:${controller.port}`;
+
+  const nodes = new Map<string, SimNode>();
+  const macToNode = new Map<string, string>();
+  const bridge = new Bridge({
+    id: 'sim-bridge',
+    privateKey: bridgeKeys.privateKey,
+    controllerKey: controllerKeys.publicKey,
+    controllerUrl: `ws://127.0.0.1:${controller.port}/device`,
+    listen: { hostname: '127.0.0.1', port: 0 },
+    stateDir: join(dir, 'bridge'),
+    panelPollMs: fast ? 150 : 10000,
+    scheduleTickMs: fast ? 200 : 5000,
+    reportMs: fast ? 150 : 10000,
+    legacy: { statusEveryMs: fast ? 250 : 15000, reconcileEveryMs: fast ? 250 : 60000 },
+    // Wake-on-LAN powers a simulated node back on
+    wake: async (mac) => {
+      const id = macToNode.get(mac);
+      const n = id ? nodes.get(id) : undefined;
+      if (n && !n.up) {
+        n.up = true;
+        setTimeout(() => void n.supervisor.coldBoot(), 100);
+      }
+    },
+    reachable: async (n) => (n.management === 'legacy' ? true : (nodes.get(n.node)?.up ?? false))
+  });
+  await bridge.start();
+
+  for (const { id, keys } of nodeKeys) {
+    macToNode.set(macFor(id), id);
+    const stateDir = join(dir, 'nodes', id);
+    const entry = { id, keys, stateDir, up: true } as SimNode;
+    entry.platform = new SimPlatform({
+      serial: `SN-${id}`,
+      mac: macFor(id),
+      connectors,
+      loadDelayMs: 20,
+      onReboot: () => setTimeout(() => void entry.supervisor.coldBoot(), 150),
+      onPowerOff: () => {
+        entry.up = false;
+        entry.supervisor.client.stop();
+      }
+    });
+    entry.supervisor = makeSupervisor(entry, `ws://127.0.0.1:${bridge.nodePort}/node`, controllerKeys.publicKey, `http://127.0.0.1:${ingestServer.port}/ingest/v1/batch`, fast);
+    nodes.set(id, entry);
+    await entry.supervisor.start();
+  }
+
+  // ── helpers for tests and demos ──
+  const cookies = new Map<string, string>();
+  async function signIn(email: string) {
+    const start = await fetch(`${base}/auth/email/start`, { method: 'POST', body: JSON.stringify({ email }), headers: { 'content-type': 'application/json' } });
+    const { dev_code } = (await start.json()) as { dev_code: string };
+    const res = await fetch(`${base}/auth/email/verify`, { method: 'POST', body: JSON.stringify({ email, code: dev_code }), headers: { 'content-type': 'application/json' } });
+    if (!res.ok) throw new Error(`sign-in failed for ${email}: ${res.status}`);
+    const c = res.headers.get('set-cookie')!.split(';')[0]!;
+    cookies.set(email, c);
+    return c;
+  }
+  async function api<T = any>(path: string, init: { method?: string; body?: unknown; as?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: T; headers: Headers }> {
+    const headers: Record<string, string> = { ...(init.headers ?? {}) };
+    if (init.as) headers.cookie = cookies.get(init.as) ?? (await signIn(init.as));
+    if (init.body !== undefined) headers['content-type'] = 'application/json';
+    const res = await fetch(`${base}/api/v1${path}`, { method: init.method ?? 'GET', headers, body: init.body !== undefined ? JSON.stringify(init.body) : undefined, redirect: 'manual' });
+    const text = await res.text();
+    let body: any = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = text;
+    }
+    return { status: res.status, body, headers: res.headers };
+  }
+  async function stop() {
+    for (const n of nodes.values()) n.supervisor.stop();
+    await bridge.stop();
+    hwm.stopBackground();
+    controller.stop(true);
+    ingestServer.stop(true);
+    await mdc.close();
+    await pj.close();
+    for (const l of legacySims) await l.sim.close();
+  }
+  return { dir, desiredDir, store, hwm, controller, base, ingest, bridge, nodes, mdc, pj, legacySims, controllerKeys, adminId, admin: 'admin@sim.example', signIn, api, stop };
+}
+
+export function makeSupervisor(n: { id: string; keys: KeyPair; platform: SimPlatform; stateDir: string }, url: string, controllerKey: KeyObject, ingestUrl: string | null, fast = true) {
+  return new Supervisor({ id: n.id, privateKey: n.keys.privateKey, controllerKey, url, ingestUrl, platform: n.platform, stateDir: n.stateDir, observeIntervalMs: fast ? 150 : 10000, shipIntervalMs: fast ? 150 : 5000 });
+}
+
+export type Site = Awaited<ReturnType<typeof startSite>>;
+
+export async function waitFor<T>(fn: () => Promise<T | null | undefined | false> | T | null | undefined | false, timeoutMs = 10000, what = 'condition'): Promise<T> {
+  const until = Date.now() + timeoutMs;
+  let last: unknown;
+  while (Date.now() < until) {
+    try {
+      const v = await fn();
+      if (v) return v as T;
+    } catch (e) {
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`timed out waiting for ${what}${last ? `: ${(last as Error).message}` : ''}`);
+}
