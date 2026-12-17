@@ -68,23 +68,19 @@ A frame is **stale** when its node is offline, or when it has not been sent or c
 | Platform | Capture |
 | --- | --- |
 | Linux node (`platform/linux.ts`) | `grim` copies the output from the Wayland compositor as raw PPM at its own resolution. This is what the screen actually shows, including anything drawn over the browser. |
+| Windows node (`platform/windows.ts`) | One GDI copy of the monitor's rectangle of the desktop, at its own resolution, taken by a PowerShell helper. Falls back to an unscaled page screenshot if the copy fails. See [windows-node.md](windows-node.md). |
 | Chrome mode (`platform/desktop.ts`) | DevTools `Page.captureScreenshot` as PNG, with no clip and no scale. A full frame is the window's own pixels, 960 × 540 for a quarter-size window on a Retina screen. |
 | Virtual (`platform/sim.ts`) | A flat tile a quarter of the mode's size, whose colour depends on the URL: black when blanked, white while identifying |
 
 **Why there is no clip or scale in Chrome mode.** If `Page.captureScreenshot` is given a `clip` with its own `scale`, Chrome emulates that size while it captures. The window is drawn at, say, 160 × 90 for a moment and then switches back, and that shows as a flash. With previews and thumbnails taken that way every 2 s, the windows flashed constantly. Chrome's screencast showed composited frames at 160 × 90, 16 × 9 and 960 × 540 during such captures. With unscaled captures it shows only the window's own 480 × 270.
-| Windows | Not written yet; see below |
 
 ## Windows
 
-The observatory's nodes today are 32 GPO-managed Windows machines, with two screens each, stacked. next-ove runs there as an Electron app in the user session. A Windows platform for the supervisor needs to settle these points before capture works:
-
-- **Where capture runs.** A Windows service runs in session 0 and cannot see the desktop. Capture, like the browser windows, has to run in the signed-in user's session: the supervisor itself, or a helper it talks to.
-- **Which screen is which.** Windows display numbers are not stable between boots. Outputs should be matched by something that is: the monitor's position (top or bottom, from its bounds), or its EDID serial. next-ove used the order of `screen.getAllDisplays()` and nothing more.
-- **Capture API.** For example Windows Graphics Capture or DXGI desktop duplication per monitor, or the browser's own screenshot as in Chrome mode, which misses anything drawn over the browser.
+The Windows platform runs the supervisor in the signed-in user's session, names monitors by position (`TOP`/`BOTTOM`) or EDID rather than by Windows display number, and captures each monitor with a GDI copy. See [windows-node.md](windows-node.md).
 
 ## Not covered yet
 
-- A Windows node platform (above).
+- The Windows platform has not been run on Windows; [windows-node.md](windows-node.md) lists what to check there.
 - Legacy (`management: legacy`) nodes send no frames. The old client can take screenshots, but the adapter does not ask it for them.
 - The capture interval, thresholds and sizes are supervisor options. Desired state does not set them yet.
 - Frames are not scrubbed of sensitive content. Anyone who can read a wall can see what it shows.

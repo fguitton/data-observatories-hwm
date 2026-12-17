@@ -1,0 +1,185 @@
+import { describe, expect, test } from 'bun:test';
+import type { NodeSpec, NodeSpecOutput } from '@ove/spec-schema';
+import type { z } from 'zod';
+import { encodePng } from '../src/frames';
+import type { ScreenCopy, WindowsHost } from '../src/platform/windows-host';
+import { identifyMonitors, pnpKey, resolveConnector, type EdidInfo, type RawMonitor } from '../src/platform/windows-monitors';
+import { parsePhaseOffset, policyRegCommands, WindowsPlatform } from '../src/platform/windows';
+
+const GUID = '{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}';
+const path = (pnp: string, uid: number) => `\\\\?\\DISPLAY#${pnp}#5&1a2b3c&0&UID${uid}#${GUID}`;
+const edid = (pnp: string, uid: number, serial: string): EdidInfo => ({ instance: `DISPLAY\\${pnp}\\5&1a2b3c&0&UID${uid}_0`, manufacturer: pnp.slice(0, 3), product: pnp.slice(3), serial, name: 'TEST PANEL' });
+
+// Two 1920×1080 panels stacked; the primary is the bottom one, so the top one sits at negative y.
+const top = (device: string): RawMonitor => ({ device, x: 0, y: -1080, width: 1920, height: 1080, primary: false, path: path('SAM7101', 4352) });
+const bottom = (device: string): RawMonitor => ({ device, x: 0, y: 0, width: 1920, height: 1080, primary: true, path: path('SAM7101', 4353) });
+const EDIDS = [edid('SAM7101', 4352, 'H4ZR100001'), edid('SAM7101', 4353, 'H4ZR100002')];
+
+describe('monitor identity', () => {
+  test('stacked monitors keep their names when Windows swaps their numbers between boots', () => {
+    const boot1 = identifyMonitors([top('\\\\.\\DISPLAY1'), bottom('\\\\.\\DISPLAY2')], EDIDS);
+    const boot2 = identifyMonitors([bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')], EDIDS);
+    for (const boot of [boot1, boot2]) {
+      expect(resolveConnector(boot, 'TOP')).toMatchObject({ y: -1080, row: 1, col: 1 });
+      expect(resolveConnector(boot, 'BOTTOM')).toMatchObject({ y: 0, row: 2, col: 1 });
+    }
+    expect(resolveConnector(boot1, 'TOP')!.device).toBe('\\\\.\\DISPLAY1');
+    expect(resolveConnector(boot2, 'TOP')!.device).toBe('\\\\.\\DISPLAY2');
+    // same names in the same order, whatever the enumeration order
+    expect(boot1.map((m) => m.names)).toEqual(boot2.map((m) => m.names));
+    expect(boot1.map((m) => m.names)).toEqual([
+      ['TOP', 'R1C1', 'EDID-SAM7101-H4ZR100001'],
+      ['BOTTOM', 'R2C1', 'EDID-SAM7101-H4ZR100002']
+    ]);
+  });
+
+  test('also when the enumeration order and the primary both change', () => {
+    const a = identifyMonitors([{ ...top('\\\\.\\DISPLAY2'), y: 0, primary: true }, { ...bottom('\\\\.\\DISPLAY1'), y: 1080, primary: false }]);
+    expect(resolveConnector(a, 'TOP')!.device).toBe('\\\\.\\DISPLAY2');
+    expect(resolveConnector(a, 'bottom')!.device).toBe('\\\\.\\DISPLAY1');
+  });
+
+  test('an EDID name follows its panel, even if the arrangement is swapped', () => {
+    const swapped = identifyMonitors([{ ...top('\\\\.\\DISPLAY1'), y: 0 }, { ...bottom('\\\\.\\DISPLAY2'), y: -1080 }], EDIDS);
+    expect(resolveConnector(swapped, 'EDID-SAM7101-H4ZR100001')!.y).toBe(0);
+    expect(resolveConnector(swapped, 'TOP')!.names).toContain('EDID-SAM7101-H4ZR100002');
+  });
+
+  test('device paths and WMI instance names give the same key', () => {
+    expect(pnpKey(path('DEL41B8', 4352))).toBe('DISPLAY\\DEL41B8\\5&1A2B3C&0&UID4352');
+    expect(pnpKey('DISPLAY\\DEL41B8\\5&1a2b3c&0&UID4352_0')).toBe('DISPLAY\\DEL41B8\\5&1A2B3C&0&UID4352');
+  });
+
+  test('no EDID name when serials are missing, zero or shared', () => {
+    const ms = identifyMonitors([top('a'), bottom('b')], [edid('SAM7101', 4352, '0'), edid('SAM7101', 4353, '')]);
+    expect(ms.flatMap((m) => m.names).some((n) => n.startsWith('EDID-'))).toBe(false);
+    const same = identifyMonitors([top('a'), bottom('b')], [edid('SAM7101', 4352, 'X1'), edid('SAM7101', 4353, 'X1')]);
+    expect(same.flatMap((m) => m.names).some((n) => n.startsWith('EDID-'))).toBe(false);
+  });
+
+  test('a lone monitor is MAIN, so a missing panel never takes the other one\'s content', () => {
+    const ms = identifyMonitors([bottom('\\\\.\\DISPLAY1')]);
+    expect(ms[0]!.names).toEqual(['MAIN', 'R1C1']);
+    expect(resolveConnector(ms, 'TOP')).toBeNull();
+    expect(resolveConnector(ms, 'BOTTOM')).toBeNull();
+  });
+
+  test('side by side is LEFT and RIGHT; a grid is R<r>C<c>; offsets and unequal sizes still band', () => {
+    const lr = identifyMonitors([
+      { device: 'b', x: 1920, y: 30, width: 1920, height: 1080, primary: false, path: null },
+      { device: 'a', x: 0, y: 0, width: 2560, height: 1440, primary: true, path: null }
+    ]);
+    expect(lr.map((m) => [m.device, m.names[0]])).toEqual([
+      ['a', 'LEFT'],
+      ['b', 'RIGHT']
+    ]);
+    const grid = identifyMonitors([0, 1, 2, 3].map((i) => ({ device: `d${3 - i}`, x: (i % 2) * 1920, y: Math.floor(i / 2) * 1080, width: 1920, height: 1080, primary: i === 0, path: null })));
+    expect(grid.map((m) => m.names)).toEqual([['R1C1'], ['R1C2'], ['R2C1'], ['R2C2']]);
+  });
+
+  test('mirrored monitors (same bounds) get no position name', () => {
+    const ms = identifyMonitors([bottom('a'), bottom('b')]);
+    expect(ms.every((m) => m.names.length === 0)).toBe(true);
+    expect(resolveConnector(ms, 'R1C1')).toBeNull();
+  });
+});
+
+class FakeHost implements WindowsHost {
+  copies: { x: number; y: number; width: number; height: number; outW: number; outH: number }[] = [];
+  constructor(public monitorsNow: RawMonitor[], public edids: EdidInfo[] = []) {}
+  async monitors() {
+    return { monitors: this.monitorsNow, edids: this.edids };
+  }
+  async copyScreen(rect: { x: number; y: number; width: number; height: number }, outW: number, outH: number): Promise<ScreenCopy> {
+    this.copies.push({ ...rect, outW, outH });
+    return { jpeg: 'AAAA', thumbPng: Buffer.from(encodePng(32, 18, () => [255, 255, 255])).toString('base64'), width: outW, height: outH };
+  }
+  async biosSerial() {
+    return 'SERIAL';
+  }
+  close() {}
+}
+
+class TestPlatform extends WindowsPlatform {
+  args(o: NodeSpecOutput) {
+    return this.browserArgs(o, 'C:\\p');
+  }
+}
+
+const output = (connector: string): NodeSpecOutput => ({ output: `node/${connector}`, connector, mode: '1920x1080@60', rotation: 0, wall: 'w', c: 1, r: connector === 'TOP' ? 1 : 2, url: 'https://wall.example/', profile: connector.toLowerCase(), policy: null, enabled: true });
+const spec = { outputs: [output('TOP'), output('BOTTOM'), output('DP-1')] } as unknown as z.infer<typeof NodeSpec>;
+const make = (host: FakeHost, runs: string[][] = []) => new TestPlatform({ browser: 'C:\\chrome.exe', profilesDir: '/nonexistent/profiles', dataDir: '/nonexistent', serial: 's', mac: 'm', host, run: (cmd) => (runs.push(cmd), { exitCode: 0, stdout: '', stderr: '' }) });
+
+describe('Windows platform', () => {
+  test('each browser opens on its own monitor across a reboot that swaps the display numbers', async () => {
+    const host = new FakeHost([top('\\\\.\\DISPLAY1'), bottom('\\\\.\\DISPLAY2')]);
+    const p = make(host);
+    await p.refresh();
+    expect(p.args(output('TOP'))).toEqual(expect.arrayContaining(['--kiosk', '--window-position=0,-1080', '--window-size=1920,1080', '--remote-debugging-pipe', '--user-data-dir=C:\\p']));
+    expect(p.args(output('BOTTOM'))).toContain('--window-position=0,0');
+    host.monitorsNow = [bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')];
+    const after = make(host);
+    await after.refresh();
+    expect(after.args(output('TOP'))).toContain('--window-position=0,-1080');
+    expect(after.args(output('BOTTOM'))).toContain('--window-position=0,0');
+    expect(() => after.args(output('DP-1'))).toThrow(/DP-1 not connected.*TOP/);
+  });
+
+  test('observed outputs report presence by name, and the Windows device in annotations', async () => {
+    const p = make(new FakeHost([top('\\\\.\\DISPLAY2'), { ...bottom('\\\\.\\DISPLAY1'), width: 1280, height: 720 }], EDIDS));
+    const out = await p.outputs(spec);
+    expect(out.map((o) => [o.connector, o.present, o.running])).toEqual([
+      ['TOP', true, false],
+      ['BOTTOM', true, false],
+      ['DP-1', false, false]
+    ]);
+    expect(out[0]!.mode).toBe('1920x1080@60');
+    expect(out[1]!.mode).toBe('1280x720'); // differs from the spec: reported, so drift shows
+    expect(out[0]!.annotations.windows).toMatchObject({ device: '\\\\.\\DISPLAY2', bounds: '0,-1080 1920x1080', names: 'TOP R1C1 EDID-SAM7101-H4ZR100001' });
+  });
+
+  test('a monitor change is reported as a display record', async () => {
+    const host = new FakeHost([top('a'), bottom('b')]);
+    const p = make(host);
+    const records: string[] = [];
+    p.onRecord((r) => records.push(`${r.source}:${r.message}`));
+    await p.refresh();
+    host.monitorsNow = [bottom('b')];
+    await p.refresh();
+    expect(records).toEqual(['display:monitors changed: MAIN=b@0,0 1920x1080']);
+  });
+
+  test('frames copy the monitor\'s own rectangle of the desktop', async () => {
+    const host = new FakeHost([bottom('\\\\.\\DISPLAY1'), top('\\\\.\\DISPLAY2')]);
+    const p = make(host);
+    await p.refresh();
+    const f = await p.frame(output('TOP'), 480, 270);
+    expect(host.copies).toEqual([{ x: 0, y: -1080, width: 1920, height: 1080, outW: 480, outH: 270 }]);
+    expect(f).toMatchObject({ mime: 'image/jpeg', data: 'AAAA', width: 480, height: 270 });
+    expect(f.thumb.length).toBe(32 * 18);
+    expect(f.thumb[0]).toBe(255);
+  });
+
+  test('browser policy goes to the user policy key, lists as numbered subkeys', () => {
+    expect(policyRegCommands('HKCU\\Software\\Policies\\Google\\Chrome', { URLAllowlist: ['a.example', 'b.example'], SyncDisabled: true, DeveloperToolsAvailability: 2 })).toEqual([
+      ['reg', 'delete', 'HKCU\\Software\\Policies\\Google\\Chrome\\URLAllowlist', '/f'],
+      ['reg', 'add', 'HKCU\\Software\\Policies\\Google\\Chrome\\URLAllowlist', '/v', '1', '/t', 'REG_SZ', '/d', 'a.example', '/f'],
+      ['reg', 'add', 'HKCU\\Software\\Policies\\Google\\Chrome\\URLAllowlist', '/v', '2', '/t', 'REG_SZ', '/d', 'b.example', '/f'],
+      ['reg', 'add', 'HKCU\\Software\\Policies\\Google\\Chrome', '/v', 'SyncDisabled', '/t', 'REG_DWORD', '/d', '1', '/f'],
+      ['reg', 'add', 'HKCU\\Software\\Policies\\Google\\Chrome', '/v', 'DeveloperToolsAvailability', '/t', 'REG_DWORD', '/d', '2', '/f']
+    ]);
+  });
+
+  test('Edge gets the Edge policy key; a refused write fails the policies field', async () => {
+    const runs: string[][] = [];
+    const p = new WindowsPlatform({ browser: 'C:\\x\\msedge.exe', profilesDir: '/nonexistent', dataDir: '/nonexistent', serial: 's', mac: 'm', host: new FakeHost([]), run: (cmd) => (runs.push(cmd), cmd[1] === 'add' ? { exitCode: 1, stdout: '', stderr: 'ERROR: Access is denied.' } : { exitCode: 0, stdout: '', stderr: '' }) });
+    const acks = await p.apply({ outputs: [], policies: { p: { url_allowlist: ['https://wall.example/'], devtools: false, downloads: false, extensions: false, password_manager: false, first_run_prompts: false } } } as unknown as z.infer<typeof NodeSpec>, null);
+    expect(runs[0]![2]).toStartWith('HKCU\\Software\\Policies\\Microsoft\\Edge\\');
+    expect(acks.find((a) => a.field === 'policies')).toMatchObject({ status: 'failed', reason: expect.stringContaining('Access is denied') });
+  });
+
+  test('clock offset from w32tm', () => {
+    expect(parsePhaseOffset('Leap Indicator: 0(no warning)\r\nPhase Offset: -0.0012346s\r\nClockRate: 0.0156250s')).toBe(-1.235);
+    expect(parsePhaseOffset('The following error occurred')).toBeNull();
+  });
+});

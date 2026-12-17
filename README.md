@@ -68,7 +68,7 @@ Every device runs in the same process. The panels and projector are protocol sim
 bun run sim:chrome
 ```
 
-Closing the sim (Ctrl-C) closes the windows. The Linux platform (`platform/linux.ts`) is the one a real node uses: kiosk Chromium on DRM connectors under a Wayland compositor. It needs a Linux node and has not been run on hardware.
+Closing the sim (Ctrl-C) closes the windows. The Linux platform (`platform/linux.ts`) is the one a real node uses: kiosk Chromium on DRM connectors under a Wayland compositor. It needs a Linux node and has not been run on hardware. The Windows platform (`platform/windows.ts`, [docs/windows-node.md](docs/windows-node.md)) is for the observatory's GPO-managed Windows nodes: one kiosk Chrome or Edge per monitor, with monitors named `TOP`/`BOTTOM` by position, never by Windows display number. It has not been run on Windows.
 
 ### The controller on its own
 
@@ -125,6 +125,7 @@ bun run lint
 ## Not verified on hardware
 
 - The Linux node platform (`apps/supervisor/src/platform/linux.ts`): DRM connectors, browser launch, CDP, journal following, and frame capture with `grim`.
+- The Windows node platform (`apps/supervisor/src/platform/windows.ts`): monitor enumeration, kiosk browsers per monitor, registry policy, GDI screen copies and `shutdown.exe`. See [docs/windows-node.md](docs/windows-node.md) for the design and what to check on a Windows machine.
 - The MDC and PJLink drivers, beyond their simulators.
 - Windows nodes. The observatory's nodes run Windows today and the supervisor has no Windows platform yet (see [docs/live-frames.md](docs/live-frames.md#windows)).
 - Wake-on-LAN, and reachability through `ping`, on the site network.

@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "bun src/main.ts",
-    "build": "bun build --compile src/main.ts --outfile dist/ove-hwm-supervisor"
+    "build": "bun build --compile src/main.ts --outfile dist/ove-hwm-supervisor",
+    "build:windows": "bun build --compile --target=bun-windows-x64 src/main.ts --outfile dist/ove-hwm-supervisor.exe"
   },
   "dependencies": {
     "@ove/facility-api": "workspace:*",
